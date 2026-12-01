@@ -604,7 +604,7 @@ const App: React.FC = () => {
       return
     }
     void loadTasks()
-  }, [])
+  }, [p0BypassInitialLoad])
 
   // The rest of this file just contains some UI code.
   // ----------------------------------------------------------------------
