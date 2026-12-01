@@ -11,12 +11,13 @@
 import React, { useState, useEffect, type FormEvent, type ChangeEvent } from 'react'
 import { toast } from 'react-toastify'
 import {
-  Alert, AppBar, Toolbar, List, ListItem, ListItemText, ListItemIcon, Checkbox, Dialog,
+  Alert, AppBar, Toolbar, List, ListItem, ListItemText, ListItemIcon, Dialog,
   DialogTitle, DialogContent, DialogContentText, DialogActions, TextField,
   Button, Fab, LinearProgress, Typography, IconButton, Grid
 } from '@mui/material'
 import { styled } from '@mui/system'
 import AddIcon from '@mui/icons-material/Add'
+import CheckBoxOutlineBlankIcon from '@mui/icons-material/CheckBoxOutlineBlank'
 import GitHubIcon from '@mui/icons-material/GitHub'
 import { WalletClient, PushDrop, Utils, Transaction, LockingScript, type WalletOutput, WalletProtocol } from '@bsv/sdk'
 import { type Task } from './types/types'
@@ -670,7 +671,7 @@ const App: React.FC = () => {
                   onClick={openCompleteModal(task)}
                   aria-label={`Complete ${task.task}`}
                 >
-                  <ListItemIcon><Checkbox checked={false} /></ListItemIcon>
+                  <ListItemIcon><CheckBoxOutlineBlankIcon aria-hidden /></ListItemIcon>
                   <ListItemText primary={task.task} />
                 </ListItem>
               ))}
