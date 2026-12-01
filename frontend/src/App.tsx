@@ -20,11 +20,12 @@ import { styled } from '@mui/system'
 import AddIcon from '@mui/icons-material/Add'
 import CheckBoxOutlineBlankIcon from '@mui/icons-material/CheckBoxOutlineBlank'
 import GitHubIcon from '@mui/icons-material/GitHub'
-import { WalletClient, PushDrop, Utils, Transaction, LockingScript, type WalletOutput, WalletProtocol } from '@bsv/sdk'
+import { PushDrop, Utils, Transaction, LockingScript, type WalletOutput, WalletProtocol } from '@bsv/sdk'
 import { type Task } from './types/types'
 import { getSafeErrorMessage } from './utils/errorMessage'
 import { readTaskBasketTransactions } from './utils/taskBasket'
 import { requireTerraWallet } from './utils/terraWallet'
+import { connectTodoWallet } from './utils/walletConnection'
 // This stylesheet also uses this for theming.
 import './App.scss'
 import BabbageGo from '@babbage/go'
@@ -130,7 +131,11 @@ const GitHubIconStyle = styled(IconButton)({
   color: '#ffffff'
 })
 
-const walletClient = new BabbageGo(new WalletClient(), {
+const { wallet, embedded } = connectTodoWallet(window)
+const walletClient = new BabbageGo(wallet, {
+  showModal: !embedded,
+  hangOnWalletErrors: false,
+  readOnlyFallbacks: !embedded,
   advanced: {
     supportMetanetDevelopers: false
   },
@@ -369,7 +374,7 @@ const App: React.FC = () => {
       setCreateOpen(false)
     } catch (e) {
       // Any errors are shown on the screen and printed in the developer console
-      toast.error((e as Error).message)
+      toast.error(getSafeErrorMessage(e, 'Check your wallet activity before trying to save again.'))
       console.error(e)
       setCreateLoading(false)
     }
