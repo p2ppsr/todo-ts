@@ -1,0 +1,55 @@
+name: Build and scan ToDo Terra native QA
+
+on:
+  push:
+    branches: [codex/todo-terra-native-qa]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      APP_SOURCE: e1223a6b1523abb505754af006300ec18f586f12
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+      - name: Build and test the Terra-only application image
+        run: |
+          git fetch --no-tags --depth=1 origin "$APP_SOURCE"
+          git diff --name-only "$APP_SOURCE" HEAD |
+            awk '$0 !~ /^(\.github\/workflows\/terra-native-qa-image\.yml|frontend\/(Dockerfile\.terra-qa|nginx\.terra-qa\.conf|src\/App\.tsx|src\/utils\/terraWallet\.ts|test\/terraWallet\.test\.ts))$/ {exit 1}'
+          docker build --platform linux/amd64 --provenance=false \
+            --file frontend/Dockerfile.terra-qa --build-arg "SOURCE_COMMIT=$GITHUB_SHA" \
+            --build-arg "APP_SOURCE=$APP_SOURCE" --tag "todo-terra-qa:$GITHUB_SHA" frontend
+      - name: Require an inventoried image scan with zero critical or fixable-high findings
+        run: |
+          docker run --rm --volume /var/run/docker.sock:/var/run/docker.sock \
+            --volume "${GITHUB_WORKSPACE}:/workspace" \
+            aquasec/trivy:0.73.0@sha256:7cced7cae583819fc7806d4cbc0dbbc7cad18b99f7d3e235192e6da8c091045c \
+            image --scanners vuln --list-all-pkgs --format json --output /workspace/terra-image-scan.json \
+            "todo-terra-qa:$GITHUB_SHA"
+          jq -e 'any(.Results[]?; .Class == "os-pkgs" and ((.Packages // []) | length) > 0)' terra-image-scan.json >/dev/null
+          jq -e '[.Results[]?.Vulnerabilities[]? | select(.Severity == "CRITICAL" or (.Severity == "HIGH" and (.FixedVersion // "") != ""))] | length == 0' terra-image-scan.json
+      - name: Package the scanned candidate
+        run: |
+          docker save "todo-terra-qa:$GITHUB_SHA" | gzip -1 > todo-terra-qa.tar.gz
+          sha256sum todo-terra-qa.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: todo-terra-qa-image
+          path: |
+            todo-terra-qa.tar.gz
+            SHA256SUMS
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
+      - name: Retain the scan receipt
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: todo-terra-qa-scan
+          path: terra-image-scan.json
+          if-no-files-found: warn

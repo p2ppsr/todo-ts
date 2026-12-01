@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 /**
  * Main React component for the ToDo app.
  * 
@@ -23,6 +24,7 @@ import { WalletClient, PushDrop, Utils, Transaction, LockingScript, type WalletO
 import { type Task } from './types/types'
 import { getSafeErrorMessage } from './utils/errorMessage'
 import { readTaskBasketTransactions } from './utils/taskBasket'
+import { requireTerraWallet } from './utils/terraWallet'
 // This stylesheet also uses this for theming.
 import './App.scss'
 import BabbageGo from '@babbage/go'
@@ -32,6 +34,7 @@ const TODO_PROTO_ADDR = '1ToDoDtKreEzbHYKFjmoBuduFmSXXUGZG'
 const PROTOCOL_ID: WalletProtocol = [0, 'todo list']
 const KEY_ID = '1'
 const DEFAULT_CREATE_AMOUNT = 1 // SAT
+const TERRA_QA = import.meta.env.MODE === 'terra-qa'
 const P0_PREFILL_TASK_PARAM = 'p0Task'
 const P0_PREFILL_AMOUNT_PARAM = 'p0Amount'
 const P0_PREFILL_OPEN_PARAM = 'p0OpenCreate'
@@ -264,6 +267,7 @@ const App: React.FC = () => {
 
       // Now, we start a loading bar before the encryption and heavy lifting.
       setCreateLoading(true)
+      if (TERRA_QA) await requireTerraWallet(walletClient)
 
       // We can take the user's input from the text field (their new task), and
       // encrypt it with a key that only they have. When we put the encrypted
@@ -289,6 +293,7 @@ const App: React.FC = () => {
       // payloads to Bitcoin token outputs.Then, you can redeem / unlock the
       // tokens later.
       const pushdrop = new PushDrop(walletClient)
+      if (TERRA_QA) await requireTerraWallet(walletClient)
       const bitcoinOutputScript = await pushdrop.lock(
         [ // The "fields" are the data payload to attach to the token.
           Utils.toArray(TODO_PROTO_ADDR, 'utf8'),
@@ -306,6 +311,7 @@ const App: React.FC = () => {
       // new token with the blockchain. On the MetaNet, Actions are anything
       // that a user does, and all Actions take the form of Bitcoin
       // transactions.
+      if (TERRA_QA) await requireTerraWallet(walletClient)
       const newToDoToken = await walletClient.createAction({
         // This Bitcoin transaction ("Action" with a capital A) has one output,
         // because it has led to the creation of a new Bitcoin token. The token
@@ -388,6 +394,7 @@ const App: React.FC = () => {
       let description = `Complete a TODO task: "${selectedTask.task}"`
       if (description.length > 128) { description = description.substring(0, 128) }
 
+      if (TERRA_QA) await requireTerraWallet(walletClient)
       const { signableTransaction } = await walletClient.createAction({
         description,
         // These are inputs, which unlock Bitcoin tokens.
@@ -435,10 +442,12 @@ const App: React.FC = () => {
       )
 
       // Get the unlocking script using the PushDrop unlocker
+      if (TERRA_QA) await requireTerraWallet(walletClient)
       const unlockingScript = await unlocker.sign(partialTx, 0)
 
       // Now, we're going to use the unlocking puzzle that PushDrop has prepared
       // for us, so that the user can get their Bitcoins back.
+      if (TERRA_QA) await requireTerraWallet(walletClient)
       signingRequested = true
       await walletClient.signAction({
         reference,
@@ -476,6 +485,7 @@ const App: React.FC = () => {
     } catch (e) {
       if (reference !== undefined && !signingRequested) {
         try {
+          if (TERRA_QA) await requireTerraWallet(walletClient)
           await walletClient.abortAction({ reference })
         } catch (cleanupError) {
           console.error('Task completion could not be cancelled:', cleanupError)
@@ -633,6 +643,9 @@ const App: React.FC = () => {
           </GitHubIconStyle>
         </Toolbar>
       </AppBar>
+      {TERRA_QA && (
+        <Alert severity='info'>Terra Testnet QA. Use a Terra wallet to create or complete tasks.</Alert>
+      )}
       {tasks.length >= 1 && (
         <AddMoreFab color='primary' aria-label='Add task' onClick={openCreateModal}>
           <AddIcon />
