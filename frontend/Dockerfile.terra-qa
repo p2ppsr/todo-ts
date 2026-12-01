@@ -9,7 +9,8 @@ COPY . .
 RUN npm test && npm run build -- --mode terra-qa
 RUN node -e 'require("node:fs").writeFileSync("/app/build/release.json", JSON.stringify({ sourceCommit: process.env.SOURCE_COMMIT, applicationSource: process.env.APP_SOURCE, mode: "terra-qa" }))'
 
-FROM docker.io/library/nginx:1.31.9@sha256:84f7876d21d154885f99554d7ae325d8c2213f9169726ea7ab60642f2573a787
+FROM docker.io/library/nginx:1.31.10-alpine-slim@sha256:c293b28729906d97fa5302fce3bd79bd27a3ea9a5d9604e21c6ff0ebf14549fc
+RUN apk upgrade --no-cache
 ARG SOURCE_COMMIT
 LABEL org.opencontainers.image.revision=${SOURCE_COMMIT}
 COPY --from=builder /app/build /usr/share/nginx/html
