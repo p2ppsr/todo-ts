@@ -24,6 +24,7 @@
     "build": "vite build",
     "build:dev": "vite build --mode development",
     "lint": "eslint .",
+    "test": "node --test test/*.test.ts",
     "preview": "vite preview"
   },
   "eslintConfig": {

@@ -11,16 +11,17 @@
 import React, { useState, useEffect, type FormEvent, type ChangeEvent } from 'react'
 import { toast } from 'react-toastify'
 import {
-  AppBar, Toolbar, List, ListItem, ListItemText, ListItemIcon, Checkbox, Dialog,
+  Alert, AppBar, Toolbar, List, ListItem, ListItemText, ListItemIcon, Checkbox, Dialog,
   DialogTitle, DialogContent, DialogContentText, DialogActions, TextField,
   Button, Fab, LinearProgress, Typography, IconButton, Grid
 } from '@mui/material'
 import { styled } from '@mui/system'
 import AddIcon from '@mui/icons-material/Add'
 import GitHubIcon from '@mui/icons-material/GitHub'
-import { WalletClient, PushDrop, Utils, Transaction, LockingScript, Beef, type WalletOutput, WalletProtocol } from '@bsv/sdk'
+import { WalletClient, PushDrop, Utils, Transaction, LockingScript, type WalletOutput, WalletProtocol } from '@bsv/sdk'
 import { type Task } from './types/types'
 import { getSafeErrorMessage } from './utils/errorMessage'
+import { readTaskBasketTransactions } from './utils/taskBasket'
 // This stylesheet also uses this for theming.
 import './App.scss'
 import BabbageGo from '@babbage/go'
@@ -103,20 +104,17 @@ const shouldBypassInitialTaskLoad = (): boolean => {
 
 // These are some basic styling rules for the React application.
 // We are using MUI (https://mui.com) for all of our UI components (i.e. buttons and dialogs etc.).
-const AppBarPlaceholder = styled('div')({
-  height: '4em'
-})
-
 const NoItems = styled(Grid)({
   margin: 'auto',
   textAlign: 'center',
-  marginTop: '5em'
+  marginTop: '3em',
+  padding: '0 1rem'
 })
 
 const AddMoreFab = styled(Fab)({
   position: 'fixed',
   right: '1em',
-  bottom: '1em',
+  bottom: 'max(1rem, env(safe-area-inset-bottom))',
   zIndex: 10
 })
 
@@ -133,9 +131,9 @@ const walletClient = new BabbageGo(new WalletClient(), {
     supportMetanetDevelopers: false
   },
   funding: {
-    title: 'More Satoshis Needed',
-    introText: 'Satoshis are needed perform this action, or you can cancel it.',
-    buySatsText: 'Buy Satoshis',
+    title: 'Wallet funds needed',
+    introText: 'Add funds to your wallet to finish this action, or cancel.',
+    buySatsText: 'Add funds',
     source: 'satoshiShopClient'
   }
 })
@@ -148,6 +146,7 @@ const App: React.FC = () => {
   const [createAcceptDelayedBroadcast, setCreateAcceptDelayedBroadcast] = useState<boolean>(true)
   const [createLoading, setCreateLoading] = useState<boolean>(false)
   const [tasksLoading, setTasksLoading] = useState<boolean>(true)
+  const [tasksLoadFailed, setTasksLoadFailed] = useState(false)
   const [tasks, setTasks] = useState<Task[]>([])
   const [completeOpen, setCompleteOpen] = useState<boolean>(false)
   const [selectedTask, setSelectedTask] = useState<Task | null>(null)
@@ -252,16 +251,13 @@ const App: React.FC = () => {
   const handleCreateSubmit = async (e: FormEvent<HTMLFormElement>): Promise<void> => {
     e.preventDefault() // Stop the HTML form from reloading the page.
     try {
-      if (createTask === '') {
+      if (createLoading) return
+      if (createTask.trim() === '') {
         toast.error('Enter a task to complete!')
         return
       }
-      if (createAmount === 0 || isNaN(createAmount)) {
-        toast.error('Enter an amount for the new task!')
-        return
-      }
-      if (createAmount < 1) {
-        toast.error('The amount must at least 1 satoshi!')
+      if (!Number.isSafeInteger(createAmount) || createAmount < 1) {
+        toast.error('Enter a whole amount of at least 1 sat.')
         return
       }
 
@@ -375,6 +371,9 @@ const App: React.FC = () => {
   // Redeems the ToDo token, marking the selected task as completed.
   const handleCompleteSubmit = async (e: FormEvent<HTMLFormElement>): Promise<void> => {
     e.preventDefault()
+    if (completeLoading) return
+    let reference: string | undefined
+    let signingRequested = false
     try {
       setCompleteLoading(true)
 
@@ -411,6 +410,7 @@ const App: React.FC = () => {
       if (signableTransaction === undefined) {
         throw new Error('Failed to create signable transaction')
       }
+      reference = signableTransaction.reference
       const partialTx = Transaction.fromBEEF(signableTransaction.tx)
 
       // Here, we're using the PushDrop library to unlock / redeem the PushDrop
@@ -438,8 +438,9 @@ const App: React.FC = () => {
 
       // Now, we're going to use the unlocking puzzle that PushDrop has prepared
       // for us, so that the user can get their Bitcoins back.
-      const signResult = await walletClient.signAction({
-        reference: signableTransaction.reference,
+      signingRequested = true
+      await walletClient.signAction({
+        reference,
         spends: {
           0: {
             unlockingScript: unlockingScript.toHex()
@@ -448,12 +449,11 @@ const App: React.FC = () => {
       })
       setCompleteLoading(false)
       setCompleteOpen(false)
-      console.log(signResult)
 
       // Finally, we let the user know about the good news, and that their
       // completed ToDo token has been removed from their list! The satoshis
       // have now been unlocked, and are back in their possession.
-      toast.dark('Congrats! Task complete 🎉')
+      toast.dark('Task completed')
 
       // Performance optimization: directly remove the completed task from current list
       setTasks(prevTasks => prevTasks.filter(task => task !== selectedTask))
@@ -473,7 +473,22 @@ const App: React.FC = () => {
       setCompleteIsP0(false)
       setCompleteAcceptDelayedBroadcast(true)
     } catch (e) {
-      toast.error(`Error completing task: ${getSafeErrorMessage(e, 'The wallet could not complete this task. Please try again.')}`)
+      if (reference !== undefined && !signingRequested) {
+        try {
+          await walletClient.abortAction({ reference })
+        } catch (cleanupError) {
+          console.error('Task completion could not be cancelled:', cleanupError)
+          setCompleteOpen(false)
+          toast.error('Still checking. Open your wallet activity before trying again.')
+          return
+        }
+      }
+      if (signingRequested) {
+        setCompleteOpen(false)
+        toast.error('Still checking. Open your wallet activity before trying again.')
+      } else {
+        toast.error(getSafeErrorMessage(e, 'Could not complete the task.'))
+      }
       console.error(e)
     } finally {
       setCompleteLoading(false)
@@ -496,6 +511,7 @@ const App: React.FC = () => {
   const loadTasks = async () => {
     try {
       setTasksLoading(true)
+      setTasksLoadFailed(false)
 
       // We use a function called "listOutputs" to fetch this
       // user's current ToDo tokens from their basket. Tokens are just a way
@@ -508,17 +524,18 @@ const App: React.FC = () => {
         include: 'entire transactions',
         limit: 1000
       })
-      if (tasksFromBasket.BEEF === undefined) {
-        throw new Error('Wallet did not return transaction data for the ToDo tasks')
+      const basketBeef = readTaskBasketTransactions(tasksFromBasket)
+      if (basketBeef === null) {
+        setTasks([])
+        return
       }
-      const basketBeef = Beef.fromBinary(tasksFromBasket.BEEF)
       const atomicBeefByTxid = new Map<string, number[]>()
 
       // Now that we have the data (in the tasksFromBasket variable), we will
       // decode and decrypt the tasks we got from the basket. When the tasks
       // were created, they were encrypted so that only this user could read
       // them.
-      const decryptedTasksResults = await Promise.all(tasksFromBasket.outputs.map(async (task: WalletOutput) => {
+      const decryptedTasksResults = await Promise.all(tasksFromBasket.outputs.map(async (task: WalletOutput): Promise<Task | null> => {
         try {
           const [txid, outputIndexText] = task.outpoint.split('.')
           const outputIndex = Number(outputIndexText)
@@ -570,7 +587,7 @@ const App: React.FC = () => {
       // user didn't give our app the right permissions, and we couldn't use
       // the "todo list" protocol.
 
-      toast.error(`Failed to load ToDo tasks! Error: ${(e as Error).message}`)
+      setTasksLoadFailed(true)
       console.error(e)
     } finally {
       setTasksLoadAttempted(true)
@@ -605,20 +622,18 @@ const App: React.FC = () => {
 
   return (
     <>
-      <AppBar position='static'>
+      <AppBar position='static' sx={{ pt: 'env(safe-area-inset-top, 0px)' }}>
         <Toolbar>
           <Typography variant='h6' component='div' sx={{ flexGrow: 1 }}>
-            ToDo List — Get Rewarded!
+            ToDo
           </Typography>
-          <GitHubIconStyle onClick={() => window.open('https://github.com/p2ppsr/todo-ts', '_blank')}>
+          <GitHubIconStyle aria-label='View ToDo source on GitHub' onClick={() => window.open('https://github.com/p2ppsr/todo-ts', '_blank')}>
             <GitHubIcon />
           </GitHubIconStyle>
         </Toolbar>
       </AppBar>
-      <AppBarPlaceholder />
-
       {tasks.length >= 1 && (
-        <AddMoreFab color='primary' onClick={openCreateModal}>
+        <AddMoreFab color='primary' aria-label='Add task' onClick={openCreateModal}>
           <AddIcon />
         </AddMoreFab>
       )}
@@ -627,19 +642,24 @@ const App: React.FC = () => {
         ? (<LoadingBar />)
         : (
           <>
+            {tasksLoadFailed && (
+              <Alert
+                severity='error'
+                action={<Button color='inherit' onClick={() => { void loadTasks() }}>Retry</Button>}
+              >
+                Could not load your tasks. Check your wallet connection.
+              </Alert>
+            )}
             <List>
-              {tasks.length === 0 && (
+              {!tasksLoadFailed && tasks.length === 0 && (
                 <NoItems container direction='column' justifyContent='center' alignItems='center'>
                   <Grid item justifyContent="center" alignItems="center">
                     <Typography variant='h4'>No ToDo Items</Typography>
-                    <Typography color='textSecondary'>
-                      Use the button below to start a task
-                    </Typography>
                   </Grid>
                   <Grid item justifyContent="center" alignItems="center" sx={{ paddingTop: '2.5em', marginBottom: '1em' }}>
-                    <Fab color='primary' onClick={openCreateModal}>
-                      <AddIcon />
-                    </Fab>
+                    <Button variant='contained' startIcon={<AddIcon />} onClick={openCreateModal}>
+                      Add task
+                    </Button>
                   </Grid>
                 </NoItems>
               )}
@@ -648,10 +668,10 @@ const App: React.FC = () => {
                   key={task.outpoint}
                   button
                   onClick={openCompleteModal(task)}
-                  aria-label={`${task.task} ${task.sats} satoshis`}
+                  aria-label={`Complete ${task.task}`}
                 >
                   <ListItemIcon><Checkbox checked={false} /></ListItemIcon>
-                  <ListItemText primary={task.task} secondary={`${task.sats} satoshis`} />
+                  <ListItemText primary={task.task} />
                 </ListItem>
               ))}
             </List>
@@ -664,7 +684,7 @@ const App: React.FC = () => {
           <DialogTitle>Create a Task</DialogTitle>
           <DialogContent>
             <DialogContentText paragraph>
-              Describe your task and set aside some satoshis you&apos;ll get back once it&apos;s done.
+              Save a private task in your wallet. Your wallet may charge a small fee.
             </DialogContentText>
             <TextField
               multiline rows={3} fullWidth autoFocus
@@ -674,21 +694,24 @@ const App: React.FC = () => {
               value={createTask}
             />
             <br /><br />
-            <TextField
-              fullWidth
-              type='number'
-              inputProps={{ min: 1, 'data-testid': 'p0-todo-amount-input' }}
-              label='Completion amount'
-              onChange={(event: ChangeEvent<HTMLInputElement>) => { setCreateAmount(Number(event.target.value)) }}
-              value={createAmount}
-            />
+            <details open={createIsP0 ? true : undefined}>
+              <summary>Wallet details</summary>
+              <TextField
+                fullWidth
+                type='number'
+                inputProps={{ min: 1, 'data-testid': 'p0-todo-amount-input' }}
+                label='Amount to set aside (sats)'
+                onChange={(event: ChangeEvent<HTMLInputElement>) => { setCreateAmount(Number(event.target.value)) }}
+                value={createAmount}
+              />
+            </details>
           </DialogContent>
           {createLoading
             ? (<LoadingBar />)
             : (
               <DialogActions>
                 <Button data-testid='p0-todo-create-cancel' onClick={closeCreateModal}>Cancel</Button>
-                <Button data-testid='p0-todo-create-submit' type='submit'>OK</Button>
+                <Button data-testid='p0-todo-create-submit' type='submit' variant='contained'>Save task</Button>
               </DialogActions>
             )
           }
@@ -700,15 +723,21 @@ const App: React.FC = () => {
           <DialogTitle data-testid='p0-todo-complete-title'>Complete &quot;{selectedTask?.task}&quot;?</DialogTitle>
           <DialogContent>
             <DialogContentText paragraph>
-              By marking this task as complete, you&apos;ll receive back your {selectedTask?.sats} satoshis.
+              Completing the task releases the amount set aside. Wallet fees can reduce your available balance.
             </DialogContentText>
+            <Typography component='div' variant='body2' color='text.secondary'>
+              <details>
+                <summary>Wallet details</summary>
+                {selectedTask?.sats.toLocaleString()} sats set aside. Check the final amount in wallet activity.
+              </details>
+            </Typography>
           </DialogContent>
           {completeLoading
             ? (<LoadingBar />)
             : (
               <DialogActions>
                 <Button onClick={closeCompleteModal}>Cancel</Button>
-                <Button data-testid='p0-todo-complete-submit' type='submit'>Complete Task</Button>
+                <Button data-testid='p0-todo-complete-submit' type='submit' variant='contained'>Complete Task</Button>
               </DialogActions>
             )
           }
