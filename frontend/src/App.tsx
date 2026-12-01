@@ -23,7 +23,7 @@ import { PushDrop, Utils, Transaction, LockingScript, type WalletOutput, WalletP
 import { type Task } from './types/types'
 import { getSafeErrorMessage } from './utils/errorMessage'
 import { readTaskBasketTransactions } from './utils/taskBasket'
-import { connectTodoWallet } from './utils/walletConnection'
+import { connectTodoWallet, readRestoringWallet } from './utils/walletConnection'
 // This stylesheet also uses this for theming.
 import './App.scss'
 import BabbageGo from '@babbage/go'
@@ -523,13 +523,13 @@ const App: React.FC = () => {
       // user's current ToDo tokens from their basket. Tokens are just a way
       // to represent something of value, like a task that needs to be
       // completed.
-      const tasksFromBasket = await walletClient.listOutputs({
+      const tasksFromBasket = await readRestoringWallet(() => walletClient.listOutputs({
         // The name of the basket where the tokens are kept
         basket: 'todo tokens',
         // Also get the transaction data needed if we complete (spend) the ToDo token
         include: 'entire transactions',
         limit: 1000
-      })
+      }))
       const basketBeef = readTaskBasketTransactions(tasksFromBasket)
       if (basketBeef === null) {
         setTasks([])
@@ -541,32 +541,31 @@ const App: React.FC = () => {
       // decode and decrypt the tasks we got from the basket. When the tasks
       // were created, they were encrypted so that only this user could read
       // them.
-      const decryptedTasksResults = await Promise.all(tasksFromBasket.outputs.map(async (task: WalletOutput): Promise<Task | null> => {
-        try {
-          const [txid, outputIndexText] = task.outpoint.split('.')
-          const outputIndex = Number(outputIndexText)
-          if (!Number.isSafeInteger(outputIndex) || outputIndex < 0) {
-            throw new Error('Invalid task outpoint')
-          }
-          let atomicBeef = atomicBeefByTxid.get(txid)
-          if (atomicBeef === undefined) {
-            atomicBeef = basketBeef.toBinaryAtomic(txid)
-            atomicBeefByTxid.set(txid, atomicBeef)
-          }
-          const tx = Transaction.fromAtomicBEEF(atomicBeef)
-          const lockingScript = tx.outputs[outputIndex]?.lockingScript
-          if (lockingScript === undefined) {
-            throw new Error('Missing transaction output for task')
-          }
+      const decryptedTasks = await Promise.all(tasksFromBasket.outputs.map(async (task: WalletOutput): Promise<Task> => {
+        const [txid, outputIndexText] = task.outpoint.split('.')
+        const outputIndex = Number(outputIndexText)
+        if (!Number.isSafeInteger(outputIndex) || outputIndex < 0) {
+          throw new Error('Invalid task outpoint')
+        }
+        let atomicBeef = atomicBeefByTxid.get(txid)
+        if (atomicBeef === undefined) {
+          atomicBeef = basketBeef.toBinaryAtomic(txid)
+          atomicBeefByTxid.set(txid, atomicBeef)
+        }
+        const tx = Transaction.fromAtomicBEEF(atomicBeef)
+        const lockingScript = tx.outputs[outputIndex]?.lockingScript
+        if (lockingScript === undefined) {
+          throw new Error('Missing transaction output for task')
+        }
 
-          const decodedTask = PushDrop.decode(lockingScript)
-          const encryptedTask = decodedTask.fields[1]
-          const decryptedTaskNumArray =
-            await walletClient.decrypt({
-              ciphertext: encryptedTask,
-              protocolID: PROTOCOL_ID,
-              keyID: KEY_ID
-            })
+        const decodedTask = PushDrop.decode(lockingScript)
+        const encryptedTask = decodedTask.fields[1]
+        const decryptedTaskNumArray =
+          await readRestoringWallet(() => walletClient.decrypt({
+            ciphertext: encryptedTask,
+            protocolID: PROTOCOL_ID,
+            keyID: KEY_ID
+          }))
 
           return {
             lockingScript: lockingScript.toHex(),
@@ -575,16 +574,7 @@ const App: React.FC = () => {
             task: Utils.toUTF8(decryptedTaskNumArray.plaintext),
             beef: atomicBeef
           }
-        } catch (error) {
-          console.error('Error decrypting task:', error)
-          return null
-        }
       }))
-
-      // Filter out outputs that returned null (i.e. errors)
-      const decryptedTasks: Task[] = decryptedTasksResults.filter(
-        (result): result is Task => result !== null
-      )
 
       // We reverse the list, so the newest tasks show up at the top
       setTasks(decryptedTasks.reverse())
@@ -593,6 +583,7 @@ const App: React.FC = () => {
       // user didn't give our app the right permissions, and we couldn't use
       // the "todo list" protocol.
 
+      setTasks([])
       setTasksLoadFailed(true)
       console.error(e)
     } finally {
