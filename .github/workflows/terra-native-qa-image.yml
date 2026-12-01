@@ -19,11 +19,22 @@ jobs:
       - name: Build and test the Terra-only application image
         run: |
           git fetch --no-tags --depth=1 origin "$APP_SOURCE"
-          git diff --name-only "$APP_SOURCE" HEAD |
-            awk '$0 !~ /^(\.github\/workflows\/terra-native-qa-image\.yml|frontend\/(Dockerfile\.terra-qa|nginx\.terra-qa\.conf|src\/App\.tsx|src\/utils\/terraWallet\.ts|test\/terraWallet\.test\.ts))$/ {exit 1}'
+          git diff --name-only "$APP_SOURCE" HEAD | while IFS= read -r path; do
+            case "$path" in
+              .github/workflows/terra-native-qa-image.yml|frontend/Dockerfile.terra-qa|frontend/nginx.terra-qa.conf|frontend/src/App.tsx|frontend/src/utils/terraWallet.ts|frontend/test/terraWallet.test.ts) ;;
+              *) printf 'Unexpected fixture change: %s\n' "$path" >&2; exit 1 ;;
+            esac
+          done
           docker build --platform linux/amd64 --provenance=false \
             --file frontend/Dockerfile.terra-qa --build-arg "SOURCE_COMMIT=$GITHUB_SHA" \
             --build-arg "APP_SOURCE=$APP_SOURCE" --tag "todo-terra-qa:$GITHUB_SHA" frontend
+      - name: Check the image serves its exact revision as a non-root read-only site
+        run: |
+          docker run --detach --rm --name todo-fixture --read-only --tmpfs /tmp \
+            --cap-drop ALL --publish 127.0.0.1:8080:8080 "todo-terra-qa:$GITHUB_SHA"
+          trap 'docker stop todo-fixture >/dev/null 2>&1 || true' EXIT
+          curl --fail --silent --retry 8 --retry-all-errors --retry-delay 1 http://127.0.0.1:8080/release.json |
+            jq -e --arg source "$GITHUB_SHA" --arg app "$APP_SOURCE" '.sourceCommit == $source and .applicationSource == $app and .mode == "terra-qa"'
       - name: Require an inventoried image scan with zero critical or fixable-high findings
         run: |
           docker run --rm --volume /var/run/docker.sock:/var/run/docker.sock \
