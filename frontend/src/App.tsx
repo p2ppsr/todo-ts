@@ -25,7 +25,7 @@ import { type Task } from './types/types'
 import { getSafeErrorMessage } from './utils/errorMessage'
 import { readTaskBasketTransactions } from './utils/taskBasket'
 import { requireTerraWallet } from './utils/terraWallet'
-import { connectTodoWallet, readRestoringWallet } from './utils/walletConnection'
+import { connectTodoWallet, readRestoringWallet, taskReadIssue } from './utils/walletConnection'
 // This stylesheet also uses this for theming.
 import './App.scss'
 import BabbageGo from '@babbage/go'
@@ -155,7 +155,7 @@ const App: React.FC = () => {
   const [createAcceptDelayedBroadcast, setCreateAcceptDelayedBroadcast] = useState<boolean>(true)
   const [createLoading, setCreateLoading] = useState<boolean>(false)
   const [tasksLoading, setTasksLoading] = useState<boolean>(true)
-  const [tasksLoadFailed, setTasksLoadFailed] = useState(false)
+  const [tasksLoadIssue, setTasksLoadIssue] = useState<ReturnType<typeof taskReadIssue> | null>(null)
   const [tasks, setTasks] = useState<Task[]>([])
   const [completeOpen, setCompleteOpen] = useState<boolean>(false)
   const [selectedTask, setSelectedTask] = useState<Task | null>(null)
@@ -527,7 +527,7 @@ const App: React.FC = () => {
   const loadTasks = async () => {
     try {
       setTasksLoading(true)
-      setTasksLoadFailed(false)
+      setTasksLoadIssue(null)
 
       // We use a function called "listOutputs" to fetch this
       // user's current ToDo tokens from their basket. Tokens are just a way
@@ -594,7 +594,7 @@ const App: React.FC = () => {
       // the "todo list" protocol.
 
       setTasks([])
-      setTasksLoadFailed(true)
+      setTasksLoadIssue(taskReadIssue(e))
       console.error(e)
     } finally {
       setTasksLoadAttempted(true)
@@ -652,16 +652,20 @@ const App: React.FC = () => {
         ? (<LoadingBar />)
         : (
           <>
-            {tasksLoadFailed && (
+            {tasksLoadIssue !== null && (
               <Alert
-                severity='error'
-                action={<Button color='inherit' onClick={() => { void loadTasks() }}>Retry</Button>}
+                severity={tasksLoadIssue === 'access-denied' ? 'info' : 'error'}
+                action={<Button color='inherit' onClick={() => { void loadTasks() }}>
+                  {tasksLoadIssue === 'access-denied' ? 'Ask again' : 'Retry'}
+                </Button>}
               >
-                Could not load your tasks. Check your wallet connection.
+                {tasksLoadIssue === 'access-denied'
+                  ? 'ToDo needs wallet access to show your tasks.'
+                  : 'Could not load your tasks. Check your wallet and try again.'}
               </Alert>
             )}
             <List>
-              {!tasksLoadFailed && tasks.length === 0 && (
+              {tasksLoadIssue === null && tasks.length === 0 && (
                 <NoItems container direction='column' justifyContent='center' alignItems='center'>
                   <Grid item justifyContent="center" alignItems="center">
                     <Typography variant='h4'>No ToDo Items</Typography>

@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
-import { connectTodoWallet, readRestoringWallet } from '../src/utils/walletConnection.ts'
+import { connectTodoWallet, readRestoringWallet, taskReadIssue } from '../src/utils/walletConnection.ts'
 
 test('an embedded page uses the installed native wallet without racing probes', async () => {
   let discoveryProbes = 0
@@ -41,4 +41,11 @@ test('an inventory read waits for the original wallet to finish opening', async 
   await assert.rejects(readRestoringWallet(async () => { throw new Error('Permission denied') }, async () => {
     assert.fail('a rejected permission must never be retried')
   }), /Permission denied/)
+})
+
+test('task read feedback distinguishes wallet denial from failed or incomplete reads', () => {
+  assert.equal(taskReadIssue(Object.assign(new Error('Wallet request denied'), { permissionDenied: true })), 'access-denied')
+  assert.equal(taskReadIssue(Object.assign(new Error('Wallet request denied'), { code: 'ERR_PERMISSION_DENIED' })), 'access-denied')
+  assert.equal(taskReadIssue(new Error('Permission denied')), 'unavailable')
+  assert.equal(taskReadIssue(Object.assign(new Error('Missing response'), { permissionDenied: false })), 'unavailable')
 })
