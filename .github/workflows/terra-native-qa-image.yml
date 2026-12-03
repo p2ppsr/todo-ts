@@ -35,6 +35,8 @@ jobs:
           trap 'docker stop todo-fixture >/dev/null 2>&1 || true' EXIT
           curl --fail --silent --retry 8 --retry-all-errors --retry-delay 1 http://127.0.0.1:8080/release.json |
             jq -e --arg source "$GITHUB_SHA" --arg app "$APP_SOURCE" '.sourceCommit == $source and .applicationSource == $app and .mode == "terra-qa"'
+          curl --fail --silent --head http://127.0.0.1:8080/ |
+            grep -iq '^Cache-Control: no-cache'
       - name: Require an inventoried image scan with zero critical or fixable-high findings
         run: |
           docker run --rm --volume /var/run/docker.sock:/var/run/docker.sock \
