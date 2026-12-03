@@ -1,4 +1,4 @@
-import { type BEEF, type LockingScript } from '@bsv/sdk'
+import { type BEEF } from '@bsv/sdk'
 
 declare module 'react-toastify'
 declare module '@mui/material'
