@@ -48,5 +48,6 @@ test('task read feedback distinguishes wallet denial from failed or incomplete r
   assert.equal(taskReadIssue(Object.assign(new Error('Wallet request denied'), { code: 'ERR_PERMISSION_DENIED' })), 'access-denied')
   assert.equal(taskReadIssue(new Error('Permission denied')), 'unavailable')
   assert.equal(taskReadIssue(new Error('This app is paused on this device. Resume it in Manage App to continue.')), 'paused')
+  assert.equal(taskReadIssue(new Error('Wallet access is paused for this site. Open Apps & Permissions to resume.')), 'paused')
   assert.equal(taskReadIssue(Object.assign(new Error('Missing response'), { permissionDenied: false })), 'unavailable')
 })

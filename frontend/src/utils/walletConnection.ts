@@ -16,7 +16,7 @@ export function taskReadIssue(error: unknown): 'access-denied' | 'paused' | 'una
   if (error instanceof Error) {
     const walletError = error as Error & { permissionDenied?: unknown, code?: unknown }
     if (walletError.permissionDenied === true || walletError.code === 'ERR_PERMISSION_DENIED') return 'access-denied'
-    if (/^this app is paused on this device\b/i.test(walletError.message)) return 'paused'
+    if (/^(this app is paused on this device|wallet access is paused for this site)\b/i.test(walletError.message)) return 'paused'
   }
   return 'unavailable'
 }
