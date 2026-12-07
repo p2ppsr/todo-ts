@@ -408,7 +408,7 @@ const App: React.FC = () => {
         inputBEEF: selectedTask.beef,
         inputs: [{
           // Spending descriptions tell the user why this input was redeemed
-          inputDescription: 'Complete a ToDo list item',
+          inputDescription: 'Task deposit',
           // The output we want to redeem is specified here
           outpoint: selectedTask.outpoint,
           // Provide a placeholder length for the unlocking script we will create and add later
@@ -740,15 +740,9 @@ const App: React.FC = () => {
         <form onSubmit={handleCompleteSubmit}>
           <DialogTitle data-testid='p0-todo-complete-title'>Complete &quot;{selectedTask?.task}&quot;?</DialogTitle>
           <DialogContent>
-            <DialogContentText paragraph>
-              Completing the task releases the amount set aside. Wallet fees can reduce your available balance.
+            <DialogContentText>
+              The funds released by this task help cover fees. Review the total in your wallet.
             </DialogContentText>
-            <Typography component='div' variant='body2' color='text.secondary'>
-              <details>
-                <summary>Wallet details</summary>
-                {selectedTask?.sats.toLocaleString()} sats set aside. Check the final amount in wallet activity.
-              </details>
-            </Typography>
           </DialogContent>
           {completeLoading
             ? (<LoadingBar />)
