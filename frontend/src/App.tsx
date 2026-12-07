@@ -533,7 +533,9 @@ const App: React.FC = () => {
       // user's current ToDo tokens from their basket. Tokens are just a way
       // to represent something of value, like a task that needs to be
       // completed.
-      const tasksFromBasket = await readRestoringWallet(() => walletClient.listOutputs({
+      // This screen requires an actual wallet read. An offline placeholder
+      // cannot establish that the wallet has no tasks.
+      const tasksFromBasket = await readRestoringWallet(() => wallet.listOutputs({
         // The name of the basket where the tokens are kept
         basket: 'todo tokens',
         // Also get the transaction data needed if we complete (spend) the ToDo token
@@ -571,7 +573,7 @@ const App: React.FC = () => {
         const decodedTask = PushDrop.decode(lockingScript)
         const encryptedTask = decodedTask.fields[1]
         const decryptedTaskNumArray =
-          await readRestoringWallet(() => walletClient.decrypt({
+          await readRestoringWallet(() => wallet.decrypt({
             ciphertext: encryptedTask,
             protocolID: PROTOCOL_ID,
             keyID: KEY_ID
@@ -654,14 +656,16 @@ const App: React.FC = () => {
           <>
             {tasksLoadIssue !== null && (
               <Alert
-                severity={tasksLoadIssue === 'access-denied' ? 'info' : 'error'}
+                severity={tasksLoadIssue === 'unavailable' ? 'error' : 'info'}
                 action={<Button color='inherit' onClick={() => { void loadTasks() }}>
                   {tasksLoadIssue === 'access-denied' ? 'Ask again' : 'Retry'}
                 </Button>}
               >
                 {tasksLoadIssue === 'access-denied'
                   ? 'ToDo needs wallet access to show your tasks.'
-                  : 'Could not load your tasks. Check your wallet and try again.'}
+                  : tasksLoadIssue === 'paused'
+                    ? 'ToDo is paused on this device. Resume it in Manage App, then try again.'
+                    : 'Could not load your tasks. Open your wallet, check that ToDo is enabled, then try again.'}
               </Alert>
             )}
             <List>
