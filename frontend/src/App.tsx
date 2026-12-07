@@ -664,7 +664,7 @@ const App: React.FC = () => {
                 {tasksLoadIssue === 'access-denied'
                   ? 'ToDo needs wallet access to show your tasks.'
                   : tasksLoadIssue === 'paused'
-                    ? 'ToDo is paused on this device. Resume it in Manage App, then try again.'
+                    ? `ToDo is paused on this device. Resume it in ${embedded ? 'Apps & Permissions' : 'Manage App'}, then try again.`
                     : 'Could not load your tasks. Open your wallet, check that ToDo is enabled, then try again.'}
               </Alert>
             )}
