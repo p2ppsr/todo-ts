@@ -9,7 +9,7 @@
  * 
  * Protocol IDs used: `[0, 'todo list']`, keyID: `'1'`.
  */
-import React, { useState, useEffect, type FormEvent, type ChangeEvent } from 'react'
+import React, { useState, useEffect, useRef, type FormEvent, type ChangeEvent } from 'react'
 import { toast } from 'react-toastify'
 import {
   Alert, AppBar, Toolbar, List, ListItem, ListItemText, ListItemIcon, Dialog,
@@ -150,7 +150,8 @@ const walletClient = new BabbageGo(wallet, {
 const App: React.FC = () => {
   // These are some state variables that control the app's interface.
   const [createOpen, setCreateOpen] = useState<boolean>(false)
-  const [createTask, setCreateTask] = useState<string>('')
+  const taskDraft = useRef('')
+  const taskInput = useRef<HTMLTextAreaElement>(null)
   const [createAmount, setCreateAmount] = useState<number>(DEFAULT_CREATE_AMOUNT)
   const [createAcceptDelayedBroadcast, setCreateAcceptDelayedBroadcast] = useState<boolean>(true)
   const [createLoading, setCreateLoading] = useState<boolean>(false)
@@ -191,7 +192,8 @@ const App: React.FC = () => {
         setCompleteAcceptDelayedBroadcast(!immediateBroadcast)
       }
       if (shouldOpen && task !== null) {
-        setCreateTask(task)
+        taskDraft.current = task
+        if (taskInput.current) taskInput.current.value = task
       }
       if (shouldOpen && amount !== null) {
         const parsedAmount = Number(amount)
@@ -261,6 +263,7 @@ const App: React.FC = () => {
     e.preventDefault() // Stop the HTML form from reloading the page.
     try {
       if (createLoading) return
+      const createTask = taskInput.current?.value ?? taskDraft.current
       if (createTask.trim() === '') {
         toast.error('Enter a task to complete!')
         return
@@ -367,7 +370,8 @@ const App: React.FC = () => {
       // created, and added to the list.
       toast.dark('Task successfully created!')
 
-      setCreateTask('')
+      taskDraft.current = ''
+      if (taskInput.current) taskInput.current.value = ''
       setCreateAmount(DEFAULT_CREATE_AMOUNT)
       setCreateAcceptDelayedBroadcast(true)
       setCreateIsP0(false)
@@ -708,8 +712,9 @@ const App: React.FC = () => {
               multiline rows={3} fullWidth autoFocus
               label='Task to complete'
               inputProps={{ 'data-testid': 'p0-todo-task-input' }}
-              onChange={(event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => { setCreateTask(event.target.value) }}
-              value={createTask}
+              inputRef={taskInput}
+              onChange={(event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => { taskDraft.current = event.target.value }}
+              defaultValue={taskDraft.current}
             />
             <br /><br />
             <details open={createIsP0 ? true : undefined}>
