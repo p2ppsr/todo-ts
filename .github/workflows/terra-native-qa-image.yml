@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      APP_SOURCE: 07ead23b8ea64c6c71e0d4a0d65e5aed3d225287
+      APP_SOURCE: d58c8fe06e8bc5f6e43ca0bb43df7a9f50b55433
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
       - name: Build and test the Terra-only application image
