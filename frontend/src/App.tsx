@@ -27,7 +27,7 @@ import { submittedTask, taskBroadcast } from './utils/taskDelivery'
 import { taskWalletLabels } from './utils/taskWalletLabels'
 import { readTaskBasketTransactions } from './utils/taskBasket'
 import { requireTerraWallet } from './utils/terraWallet'
-import { connectTodoWallet, readRestoringWallet, taskReadIssue } from './utils/walletConnection'
+import { connectTodoWallet, readRestoringWallet, taskReadIssue, taskRequestDeclined } from './utils/walletConnection'
 // This stylesheet also uses this for theming.
 import './App.scss'
 import BabbageGo from '@babbage/go'
@@ -152,6 +152,7 @@ const walletClient = new BabbageGo(wallet, {
 const App: React.FC = () => {
   // These are some state variables that control the app's interface.
   const [unconfirmed, setUnconfirmed] = useState<'save' | 'completion' | null>(null)
+  const [declined, setDeclined] = useState<'save' | 'completion' | null>(null)
   const [createOpen, setCreateOpen] = useState<boolean>(false)
   const taskDraft = useRef('')
   const taskInput = useRef<HTMLTextAreaElement>(null)
@@ -259,8 +260,10 @@ const App: React.FC = () => {
    */
   const handleCreateSubmit = async (e: FormEvent<HTMLFormElement>): Promise<void> => {
     e.preventDefault() // Stop the HTML form from reloading the page.
+    if (createLoading || unconfirmed !== null) return
+    let phase: 'draft' | 'review' | 'returned' = 'draft'
+    setDeclined(null)
     try {
-      if (createLoading || unconfirmed !== null) return
       const createTask = taskInput.current?.value ?? taskDraft.current
       if (createTask.trim() === '') {
         toast.error('Enter a task to complete!')
@@ -318,6 +321,7 @@ const App: React.FC = () => {
       // that a user does, and all Actions take the form of Bitcoin
       // transactions.
       if (TERRA_QA) await requireTerraWallet(walletClient)
+      phase = 'review'
       const newToDoToken = await walletClient.createAction({
         // This Bitcoin transaction ("Action" with a capital A) has one output,
         // because it has led to the creation of a new Bitcoin token. The token
@@ -345,6 +349,7 @@ const App: React.FC = () => {
         description: taskWalletLabels.save.action
       })
 
+      phase = 'returned'
       const savedId = submittedTask(newToDoToken)
       if (!savedId) {
         setCreateOpen(false)
@@ -380,9 +385,14 @@ const App: React.FC = () => {
       setCreateIsP0(false)
       setCreateOpen(false)
     } catch (e) {
-      // Any errors are shown on the screen and printed in the developer console
-      toast.error(getSafeErrorMessage(e, 'Check your wallet activity before trying to save again.'))
-      console.error(e)
+      if (taskRequestDeclined(e, phase)) {
+        setDeclined('save')
+      } else if (phase !== 'draft') {
+        setCreateOpen(false)
+        setUnconfirmed('save')
+      } else {
+        toast.error(getSafeErrorMessage(e, 'Could not prepare the task.'))
+      }
       setCreateLoading(false)
     }
   }
@@ -394,6 +404,7 @@ const App: React.FC = () => {
     let reference: string | undefined
     let signingRequested = false
     try {
+      setDeclined(null)
       setCompleteLoading(true)
 
       if (selectedTask === null) {
@@ -497,15 +508,20 @@ const App: React.FC = () => {
       if (reference !== undefined && !signingRequested) {
         try {
           if (TERRA_QA) await requireTerraWallet(walletClient)
-          await walletClient.abortAction({ reference })
+          const result = await walletClient.abortAction({ reference })
+          if (!result.aborted) throw new Error('Unable to confirm cancellation')
         } catch (cleanupError) {
           console.error('Task completion could not be cancelled:', cleanupError)
           setCompleteOpen(false)
-          toast.error('Still checking. Open your wallet activity before trying again.')
+          setUnconfirmed('completion')
           return
         }
       }
-      if (signingRequested) {
+      if (taskRequestDeclined(e, signingRequested ? 'signing' : 'review')) {
+        setDeclined('completion')
+        return
+      }
+      if (signingRequested || reference === undefined) {
         setCompleteOpen(false)
         setUnconfirmed('completion')
       } else {
@@ -523,6 +539,7 @@ const App: React.FC = () => {
   }
 
   const closeCreateModal = (): void => {
+    setDeclined(null)
     setCreateIsP0(false)
     setCreateOpen(false)
   }
@@ -633,6 +650,7 @@ const App: React.FC = () => {
   }
 
   const closeCompleteModal = (): void => {
+    setDeclined(null)
     setCompleteIsP0(false)
     setCompleteOpen(false)
   }
@@ -723,9 +741,13 @@ const App: React.FC = () => {
               label='Task to complete'
               inputProps={{ 'data-testid': 'p0-todo-task-input' }}
               inputRef={taskInput}
-              onChange={(event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => { taskDraft.current = event.target.value }}
+              onChange={(event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+                taskDraft.current = event.target.value
+                setDeclined(null)
+              }}
               defaultValue={taskDraft.current}
             />
+            {declined === 'save' && <Typography role='status' sx={{ mt: 1 }}>Task not saved. No payment was made.</Typography>}
             <br /><br />
             <details open={createIsP0 ? true : undefined}>
               <summary>Wallet details</summary>
@@ -758,6 +780,7 @@ const App: React.FC = () => {
             <DialogContentText>
               The deposit goes toward fees. Any amount left goes back to your wallet. Review any extra cost before you approve.
             </DialogContentText>
+            {declined === 'completion' && <Typography role='status' sx={{ mt: 1 }}>Task still open. No payment was made.</Typography>}
           </DialogContent>
           {completeLoading
             ? (<LoadingBar />)
