@@ -23,6 +23,7 @@ import GitHubIcon from '@mui/icons-material/GitHub'
 import { PushDrop, Utils, Transaction, LockingScript, type WalletOutput, WalletProtocol } from '@bsv/sdk'
 import { type Task } from './types/types'
 import { getSafeErrorMessage } from './utils/errorMessage'
+import { taskWalletLabels } from './utils/taskWalletLabels'
 import { readTaskBasketTransactions } from './utils/taskBasket'
 import { requireTerraWallet } from './utils/terraWallet'
 import { connectTodoWallet, readRestoringWallet, taskReadIssue } from './utils/walletConnection'
@@ -336,7 +337,7 @@ const App: React.FC = () => {
           // it, so that we can get it back later.
           basket: 'todo tokens',
           // Lastly, we should describe this output for the user.
-          outputDescription: 'New ToDo list item'
+          outputDescription: taskWalletLabels.save.detail
         }],
         options: {
           randomizeOutputs: false,
@@ -344,7 +345,7 @@ const App: React.FC = () => {
         },
         // Describe the Actions that your app facilitates, in the present
         // tense, for the user's future reference.
-        description: `Create a TODO task: ${createTask}`
+        description: taskWalletLabels.save.action
       })
 
       // Create the new task object to add to our list (performance optimization)
@@ -398,21 +399,16 @@ const App: React.FC = () => {
       }
       const completionWasRequestedByP0 = completeIsP0
 
-      // Let the user know what's going on, and why they're getting some
-      // Bitcoins back.
-      let description = `Complete a TODO task: "${selectedTask.task}"`
-      if (description.length > 128) { description = description.substring(0, 128) }
-
       if (TERRA_QA) await requireTerraWallet(walletClient)
       const { signableTransaction } = await walletClient.createAction({
-        description,
+        description: taskWalletLabels.complete.action,
         // These are inputs, which unlock Bitcoin tokens.
         // The input comes from the previous ToDo token, which we're now
         // completing, redeeming and spending.
         inputBEEF: selectedTask.beef,
         inputs: [{
           // Spending descriptions tell the user why this input was redeemed
-          inputDescription: 'Task deposit',
+          inputDescription: taskWalletLabels.complete.detail,
           // The output we want to redeem is specified here
           outpoint: selectedTask.outpoint,
           // Provide a placeholder length for the unlocking script we will create and add later
@@ -746,7 +742,7 @@ const App: React.FC = () => {
           <DialogTitle data-testid='p0-todo-complete-title'>Complete &quot;{selectedTask?.task}&quot;?</DialogTitle>
           <DialogContent>
             <DialogContentText>
-              The funds released by this task help cover fees. Review the total in your wallet.
+              The deposit goes toward fees. Any amount left goes back to your wallet. Review any extra cost before you approve.
             </DialogContentText>
           </DialogContent>
           {completeLoading
