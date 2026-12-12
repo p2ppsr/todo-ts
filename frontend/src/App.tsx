@@ -22,6 +22,7 @@ import GitHubIcon from '@mui/icons-material/GitHub'
 import { PushDrop, Utils, Transaction, LockingScript, type WalletOutput, WalletProtocol } from '@bsv/sdk'
 import { type Task } from './types/types'
 import { getSafeErrorMessage } from './utils/errorMessage'
+import { submittedTask, taskBroadcast } from './utils/taskDelivery'
 import { taskWalletLabels } from './utils/taskWalletLabels'
 import { readTaskBasketTransactions } from './utils/taskBasket'
 import { connectTodoWallet, readRestoringWallet, taskReadIssue } from './utils/walletConnection'
@@ -147,18 +148,17 @@ const walletClient = new BabbageGo(wallet, {
 
 const App: React.FC = () => {
   // These are some state variables that control the app's interface.
+  const [unconfirmed, setUnconfirmed] = useState<'save' | 'completion' | null>(null)
   const [createOpen, setCreateOpen] = useState<boolean>(false)
   const taskDraft = useRef('')
   const taskInput = useRef<HTMLTextAreaElement>(null)
   const [createAmount, setCreateAmount] = useState<number>(DEFAULT_CREATE_AMOUNT)
-  const [createAcceptDelayedBroadcast, setCreateAcceptDelayedBroadcast] = useState<boolean>(true)
   const [createLoading, setCreateLoading] = useState<boolean>(false)
   const [tasksLoading, setTasksLoading] = useState<boolean>(true)
   const [tasksLoadIssue, setTasksLoadIssue] = useState<ReturnType<typeof taskReadIssue> | null>(null)
   const [tasks, setTasks] = useState<Task[]>([])
   const [completeOpen, setCompleteOpen] = useState<boolean>(false)
   const [selectedTask, setSelectedTask] = useState<Task | null>(null)
-  const [completeAcceptDelayedBroadcast, setCompleteAcceptDelayedBroadcast] = useState<boolean>(true)
   const [completeLoading, setCompleteLoading] = useState<boolean>(false)
   const [p0CompleteTask, setP0CompleteTask] = useState<string | null>(null)
   const [createIsP0, setCreateIsP0] = useState<boolean>(false)
@@ -178,7 +178,6 @@ const App: React.FC = () => {
       const task = params.get(P0_PREFILL_TASK_PARAM)
       const amount = params.get(P0_PREFILL_AMOUNT_PARAM)
       const completeTask = params.get(P0_COMPLETE_TASK_PARAM)
-      const immediateBroadcast = params.get(P0_IMMEDIATE_BROADCAST_PARAM) === '1'
       const shouldOpen = params.get(P0_PREFILL_OPEN_PARAM) === '1' || task !== null || amount !== null
       if (!shouldOpen && completeTask === null) return
 
@@ -187,7 +186,6 @@ const App: React.FC = () => {
         setSelectedTask(null)
         setP0CompleteTask(completeTask)
         setCompleteIsP0(true)
-        setCompleteAcceptDelayedBroadcast(!immediateBroadcast)
       }
       if (shouldOpen && task !== null) {
         taskDraft.current = task
@@ -200,7 +198,6 @@ const App: React.FC = () => {
         }
       }
       if (shouldOpen) {
-        setCreateAcceptDelayedBroadcast(!immediateBroadcast)
         setCreateIsP0(true)
         setCreateOpen(true)
       }
@@ -260,7 +257,7 @@ const App: React.FC = () => {
   const handleCreateSubmit = async (e: FormEvent<HTMLFormElement>): Promise<void> => {
     e.preventDefault() // Stop the HTML form from reloading the page.
     try {
-      if (createLoading) return
+      if (createLoading || unconfirmed !== null) return
       const createTask = taskInput.current?.value ?? taskDraft.current
       if (createTask.trim() === '') {
         toast.error('Enter a task to complete!')
@@ -335,18 +332,24 @@ const App: React.FC = () => {
         }],
         options: {
           randomizeOutputs: false,
-          acceptDelayedBroadcast: createAcceptDelayedBroadcast
+          ...taskBroadcast
         },
         // Describe the Actions that your app facilitates, in the present
         // tense, for the user's future reference.
         description: taskWalletLabels.save.action
       })
 
-      // Create the new task object to add to our list (performance optimization)
+      const savedId = submittedTask(newToDoToken)
+      if (!savedId) {
+        setCreateOpen(false)
+        setCreateLoading(false)
+        setUnconfirmed('save')
+        return
+      }
       const newTask: Task = {
         task: createTask,
         sats: Number(createAmount),
-        outpoint: `${newToDoToken.txid}.0`,
+        outpoint: `${savedId}.0`,
         lockingScript: bitcoinOutputScript.toHex(),
         beef: newToDoToken.tx
       }
@@ -368,7 +371,6 @@ const App: React.FC = () => {
       taskDraft.current = ''
       if (taskInput.current) taskInput.current.value = ''
       setCreateAmount(DEFAULT_CREATE_AMOUNT)
-      setCreateAcceptDelayedBroadcast(true)
       setCreateIsP0(false)
       setCreateOpen(false)
     } catch (e) {
@@ -382,7 +384,7 @@ const App: React.FC = () => {
   // Redeems the ToDo token, marking the selected task as completed.
   const handleCompleteSubmit = async (e: FormEvent<HTMLFormElement>): Promise<void> => {
     e.preventDefault()
-    if (completeLoading) return
+    if (completeLoading || unconfirmed !== null) return
     let reference: string | undefined
     let signingRequested = false
     try {
@@ -408,7 +410,7 @@ const App: React.FC = () => {
           unlockingScriptLength: 73
         }],
         options: {
-          acceptDelayedBroadcast: completeAcceptDelayedBroadcast,
+          ...taskBroadcast,
           randomizeOutputs: false
         }
       })
@@ -445,15 +447,20 @@ const App: React.FC = () => {
       // Now, we're going to use the unlocking puzzle that PushDrop has prepared
       // for us, so that the user can get their Bitcoins back.
       signingRequested = true
-      await walletClient.signAction({
+      const completion = await walletClient.signAction({
         reference,
+        options: { ...taskBroadcast },
         spends: {
           0: {
             unlockingScript: unlockingScript.toHex()
           }
         }
       })
-      setCompleteLoading(false)
+      if (!submittedTask(completion)) {
+        setCompleteOpen(false)
+        setUnconfirmed('completion')
+        return
+      }
       setCompleteOpen(false)
 
       // Finally, we let the user know about the good news, and that their
@@ -477,7 +484,6 @@ const App: React.FC = () => {
 
       setSelectedTask(null)
       setCompleteIsP0(false)
-      setCompleteAcceptDelayedBroadcast(true)
     } catch (e) {
       if (reference !== undefined && !signingRequested) {
         try {
@@ -491,7 +497,7 @@ const App: React.FC = () => {
       }
       if (signingRequested) {
         setCompleteOpen(false)
-        toast.error('Still checking. Open your wallet activity before trying again.')
+        setUnconfirmed('completion')
       } else {
         toast.error(getSafeErrorMessage(e, 'Could not complete the task.'))
       }
@@ -535,6 +541,7 @@ const App: React.FC = () => {
       const basketBeef = readTaskBasketTransactions(tasksFromBasket)
       if (basketBeef === null) {
         setTasks([])
+        setUnconfirmed(null)
         return
       }
       const atomicBeefByTxid = new Map<string, number[]>()
@@ -580,6 +587,7 @@ const App: React.FC = () => {
 
       // We reverse the list, so the newest tasks show up at the top
       setTasks(decryptedTasks.reverse())
+      setUnconfirmed(null)
     } catch (e) {
       // Any larger errors are also handled. If these steps fail, maybe the
       // user didn't give our app the right permissions, and we couldn't use
@@ -631,8 +639,13 @@ const App: React.FC = () => {
           </GitHubIconStyle>
         </Toolbar>
       </AppBar>
-      {tasks.length >= 1 && (
-        <AddMoreFab color='primary' aria-label='Add task' onClick={openCreateModal}>
+      {unconfirmed !== null && (
+        <Alert severity="warning" action={<Button color="inherit" disabled={tasksLoading} onClick={() => { void loadTasks() }}>Check tasks</Button>}>
+          {unconfirmed === 'save' ? 'Save not confirmed.' : 'Completion not confirmed.'} Check wallet activity before trying again.
+        </Alert>
+      )}
+      {tasks.length >= 1 && unconfirmed === null && (
+        <AddMoreFab color='primary' aria-label='Add task' disabled={unconfirmed !== null} onClick={openCreateModal}>
           <AddIcon />
         </AddMoreFab>
       )}
@@ -662,7 +675,7 @@ const App: React.FC = () => {
                     <Typography variant='h4'>No ToDo Items</Typography>
                   </Grid>
                   <Grid item justifyContent="center" alignItems="center" sx={{ paddingTop: '2.5em', marginBottom: '1em' }}>
-                    <Button variant='contained' startIcon={<AddIcon />} onClick={openCreateModal}>
+                    <Button variant='contained' startIcon={<AddIcon />} disabled={unconfirmed !== null} onClick={openCreateModal}>
                       Add task
                     </Button>
                   </Grid>
@@ -672,6 +685,7 @@ const App: React.FC = () => {
                 <ListItem
                   key={task.outpoint}
                   button
+                  disabled={unconfirmed !== null}
                   onClick={openCompleteModal(task)}
                   aria-label={`Complete ${task.task}`}
                 >
