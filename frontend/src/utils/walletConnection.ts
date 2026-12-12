@@ -21,6 +21,13 @@ export function taskReadIssue(error: unknown): 'access-denied' | 'paused' | 'una
   return 'unavailable'
 }
 
+// A signed transaction can outlive a lost response. Only the wallet's explicit
+// pre-sign permission result can safely leave a task ready to submit again.
+export function taskRequestDeclined(error: unknown, phase: 'draft' | 'review' | 'signing' | 'returned'): boolean {
+  return (phase === 'draft' || phase === 'review') && taskReadIssue(error) === 'access-denied' && error instanceof Error &&
+    !['txid', 'tx', 'sendWithResults', 'signableTransaction', 'reference'].some(key => key in error)
+}
+
 const restoreRetryDelays = [1500, 3000, 5000]
 
 export async function readRestoringWallet<T>(read: () => Promise<T>, pause = (delay: number) => new Promise<void>(resolve => setTimeout(resolve, delay))): Promise<T> {
