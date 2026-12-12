@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
-import { connectTodoWallet, readRestoringWallet, taskReadIssue } from '../src/utils/walletConnection.ts'
+import { connectTodoWallet, readRestoringWallet, taskReadIssue, taskRequestDeclined } from '../src/utils/walletConnection.ts'
 
 test('an embedded page uses the installed native wallet without racing probes', async () => {
   let discoveryProbes = 0
@@ -50,4 +50,26 @@ test('task read feedback distinguishes wallet denial from failed or incomplete r
   assert.equal(taskReadIssue(new Error('This app is paused on this device. Resume it in Manage App to continue.')), 'paused')
   assert.equal(taskReadIssue(new Error('Wallet access is paused for this site. Open Apps & Permissions to resume.')), 'paused')
   assert.equal(taskReadIssue(Object.assign(new Error('Missing response'), { permissionDenied: false })), 'unavailable')
+})
+
+test('a typed denial can reassure the user only while awaiting a wallet decision', () => {
+  const denied = Object.assign(new Error('Permission denied.'), { permissionDenied: true, code: 1 })
+  const code = Object.assign(new Error('User declined'), { code: 'ERR_PERMISSION_DENIED' })
+  for (const error of [denied, code]) {
+    assert.equal(taskRequestDeclined(error, 'draft'), true)
+    assert.equal(taskRequestDeclined(error, 'review'), true)
+    assert.equal(taskRequestDeclined(error, 'signing'), false)
+    assert.equal(taskRequestDeclined(error, 'returned'), false)
+  }
+})
+
+test('unknown or contradictory wallet outcomes are never described as a cancellation', () => {
+  for (const error of [
+    new Error('Permission denied.'),
+    new Error('Lost connection'),
+    Object.assign(new Error('Declined'), { code: 1 }),
+    { permissionDenied: true },
+    ...['txid', 'tx', 'sendWithResults', 'signableTransaction', 'reference'].map(key =>
+      Object.assign(new Error('Request denied'), { permissionDenied: true, [key]: 'ambiguous' }))
+  ]) assert.equal(taskRequestDeclined(error, 'review'), false)
 })
