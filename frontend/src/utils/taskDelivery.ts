@@ -18,20 +18,29 @@ export function submittedTask (result: CreateActionResult | SignActionResult): s
 export type TaskReview = 'save' | 'completion'
 const reviewKey = 'todo:check-wallet:v1'
 
+// WebKit drops sessionStorage on a process restart. Keep the durable record
+// content-free. Fall back to the old tab record for upgrades and private mode.
+const stores = ['localStorage', 'sessionStorage'] as const
+
 export function readTaskReview (): TaskReview | null {
-  try {
-    const value = window.sessionStorage.getItem(reviewKey)
-    return value === 'save' || value === 'completion' ? value : null
-  } catch {
-    return null
+  for (const store of stores) {
+    try {
+      const value = window[store].getItem(reviewKey)
+      if (value === 'save' || value === 'completion') return value
+    } catch { /* A browser may disable either store independently. */ }
   }
+  return null
 }
 
-export function rememberTaskReview (value: TaskReview | null) {
-  try {
-    if (value === null) window.sessionStorage.removeItem(reviewKey)
-    else window.sessionStorage.setItem(reviewKey, value)
-  } catch {
-    // In private storage modes the current screen still guards an uncertain result.
+export function rememberTaskReview (value: TaskReview | null): boolean {
+  let recorded = false
+  for (const store of stores) {
+    try {
+      const storage = window[store]
+      if (value === null) storage.removeItem(reviewKey)
+      else storage.setItem(reviewKey, value)
+      if (storage.getItem(reviewKey) === value) recorded = true
+    } catch { /* Check the other store before reporting a failure. */ }
   }
+  return recorded
 }

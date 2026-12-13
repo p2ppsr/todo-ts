@@ -51,3 +51,34 @@ test('the tab remembers only the pending operation until reviewed', () => {
     else Reflect.deleteProperty(globalThis, 'window')
   }
 })
+
+test('a fresh WebView retains just the kind of the interrupted action across a process restart', () => {
+  const data = new Map<string, string>()
+  const localStorage = {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => data.set(key, value),
+    removeItem: (key: string) => data.delete(key)
+  }
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  function restart () {
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: { localStorage, sessionStorage: {
+      getItem: () => null, setItem: () => {}, removeItem: () => {}
+    } } })
+  }
+  try {
+    restart()
+    for (const kind of ['save', 'completion'] as const) {
+      rememberTaskReview(kind)
+      restart()
+      assert.equal(readTaskReview(), kind)
+      assert.deepEqual([...data.values()], [kind])
+      rememberTaskReview(null)
+      restart()
+      assert.equal(readTaskReview(), null)
+      assert.equal(data.size, 0)
+    }
+  } finally {
+    if (original !== undefined) Object.defineProperty(globalThis, 'window', original)
+    else Reflect.deleteProperty(globalThis, 'window')
+  }
+})
