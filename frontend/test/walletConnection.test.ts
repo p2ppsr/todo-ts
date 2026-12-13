@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
-import { connectTodoWallet, readRestoringWallet, taskReadIssue, taskRequestDeclined } from '../src/utils/walletConnection.ts'
+import { readTaskRows, connectTodoWallet, readRestoringWallet, taskReadIssue, taskRequestDeclined } from '../src/utils/walletConnection.ts'
 
 test('an embedded page uses the installed native wallet without racing probes', async () => {
   let discoveryProbes = 0
@@ -141,4 +141,29 @@ test('only retry a read that the opening mobile wallet has not dispatched', asyn
   assert.equal(taskReadIssue(Object.assign(new Error(opening.message), { permissionDenied: true })), 'access-denied')
   assert.equal(taskReadIssue(new Error('Wallet profile changed while this call completed. Check the original operation before retrying.')), 'unavailable')
   assert.equal(taskRequestDeclined(opening, 'signing'), false)
+})
+
+test('the four-output case keeps readable tasks in order without retrying decryption', async () => {
+  const visited: number[] = []
+  const result = await readTaskRows([1, 2, 3, 4], async n => {
+    visited.push(n)
+    if (n % 2 === 0) throw new Error('Decryption failed!')
+    return n
+  })
+  assert.deepEqual(result, { readable: [1, 3], unreadable: 2 })
+  assert.deepEqual(visited, [1, 2, 3, 4])
+  assert.deepEqual(await readTaskRows([1], async () => { throw new Error('Decryption failed!') }),
+    { readable: [], unreadable: 1 })
+  assert.deepEqual(await readTaskRows([1], async n => n), { readable: [1], unreadable: 0 })
+})
+
+test('an interrupted or denied read cannot reveal partial results from another profile', async () => {
+  for (const e of [new Error('Profile changed'), new Error('Invalid task outpoint'),
+    Object.assign(new Error('Decryption failed!'), { permissionDenied: true }),
+    Object.assign(new Error('Decryption failed!'), { walletInterrupted: true })]) {
+    await assert.rejects(readTaskRows([1, 2], async n => {
+      if (n === 2) throw e
+      return n
+    }), error => error === e)
+  }
 })

@@ -45,3 +45,24 @@ export async function readRestoringWallet<T>(read: () => Promise<T>, pause = (de
   }
   return await read()
 }
+
+// A wallet may have older outputs that the current profile cannot decrypt.
+// Only the wallet's item-level decryption error permits a partial list.
+// Denial, interruption, missing data or a changed wallet invalidate the read.
+export async function readTaskRows<T, U>(outputs: T[], read: (output: T) => Promise<U>) {
+  const results = await Promise.allSettled(outputs.map(read))
+  const readable: U[] = []
+  let unreadable = 0
+  for (const result of results) {
+    if (result.status === 'fulfilled') {
+      readable.push(result.value)
+      continue
+    }
+    const error: unknown = result.reason
+    if (!(error instanceof Error) || error.message !== 'Decryption failed!' || taskReadIssue(error) !== 'unavailable') {
+      throw error
+    }
+    unreadable++
+  }
+  return { readable, unreadable }
+}
