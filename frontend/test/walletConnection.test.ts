@@ -110,3 +110,19 @@ test('denial takes precedence over retryable wording, connectivity and other err
     }), error)
   }
 })
+
+test('interrupted task loading stays read-only until the user explicitly asks again', async () => {
+  const interrupted = Object.assign(new Error('Request stopped'), { code: 1, walletInterrupted: true })
+  let reads = 0
+  await assert.rejects(readRestoringWallet(async () => {
+    reads++
+    throw interrupted
+  }, async () => assert.fail('interrupted reads must not restart on their own')), err => err === interrupted)
+  assert.equal(reads, 1)
+  assert.equal(taskReadIssue(interrupted), 'interrupted')
+  assert.equal(taskReadIssue(Object.assign(new Error('Request stopped'), { code: 1 })), 'unavailable')
+  assert.equal(taskReadIssue(Object.assign(new Error('Request stopped'), { walletInterrupted: 'true' })), 'unavailable')
+  assert.equal(taskRequestDeclined(interrupted, 'review'), false)
+  assert.equal(taskRequestDeclined(interrupted, 'signing'), false)
+  assert.equal(taskRequestDeclined(interrupted, 'returned'), false)
+})

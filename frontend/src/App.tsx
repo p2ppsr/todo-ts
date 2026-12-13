@@ -681,7 +681,7 @@ const App: React.FC = () => {
               <Alert
                 severity={tasksLoadIssue === 'unavailable' ? 'error' : 'info'}
                 action={<Button color='inherit' onClick={() => { void loadTasks() }}>
-                  {tasksLoadIssue === 'access-denied' ? 'Ask again' : 'Retry'}
+                  {tasksLoadIssue === 'access-denied' ? 'Ask again' : tasksLoadIssue === 'interrupted' ? 'Load tasks' : 'Retry'}
                 </Button>}
               >
                 {tasksLoadIssue === 'access-denied'
@@ -690,7 +690,9 @@ const App: React.FC = () => {
                     ? `ToDo is paused on this device. Resume it in ${embedded ? 'Apps & Permissions' : 'Manage App'}, then try again.`
                     : tasksLoadIssue === 'opening'
                       ? 'Your wallet is still opening. Try again in a moment.'
-                      : 'Could not load your tasks. Open your wallet, check that ToDo is enabled, then try again.'}
+                      : tasksLoadIssue === 'interrupted'
+                        ? 'Your task list didn’t finish loading.'
+                        : 'Could not load your tasks. Open your wallet, check that ToDo is enabled, then try again.'}
               </Alert>
             )}
             <List>
