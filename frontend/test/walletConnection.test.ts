@@ -126,3 +126,19 @@ test('interrupted task loading stays read-only until the user explicitly asks ag
   assert.equal(taskRequestDeclined(interrupted, 'signing'), false)
   assert.equal(taskRequestDeclined(interrupted, 'returned'), false)
 })
+
+test('only retry a read that the opening mobile wallet has not dispatched', async () => {
+  const opening = new Error('Your wallet is opening or changing profiles. Wait for it to finish, then try again.')
+  let reads = 0
+  const waits: number[] = []
+  assert.equal(await readRestoringWallet(async () => {
+    if (++reads === 1) throw opening
+    return 'loaded'
+  }, async ms => { waits.push(ms) }), 'loaded')
+  assert.deepEqual(waits, [1500])
+  assert.equal(reads, 2)
+  assert.equal(taskReadIssue(Object.assign(new Error(opening.message), { walletInterrupted: true })), 'interrupted')
+  assert.equal(taskReadIssue(Object.assign(new Error(opening.message), { permissionDenied: true })), 'access-denied')
+  assert.equal(taskReadIssue(new Error('Wallet profile changed while this call completed. Check the original operation before retrying.')), 'unavailable')
+  assert.equal(taskRequestDeclined(opening, 'signing'), false)
+})
