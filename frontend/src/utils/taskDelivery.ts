@@ -12,3 +12,26 @@ export function submittedTask (result: CreateActionResult | SignActionResult): s
   if (reports !== undefined && (!Array.isArray(reports) || reports.some(r => r?.txid !== id || r.status !== 'unproven'))) return null
   return id
 }
+
+// Save just the kind of operation before handing it to the wallet. A page
+// restart or an empty task list cannot establish what happened to a payment.
+export type TaskReview = 'save' | 'completion'
+const reviewKey = 'todo:check-wallet:v1'
+
+export function readTaskReview (): TaskReview | null {
+  try {
+    const value = window.sessionStorage.getItem(reviewKey)
+    return value === 'save' || value === 'completion' ? value : null
+  } catch {
+    return null
+  }
+}
+
+export function rememberTaskReview (value: TaskReview | null) {
+  try {
+    if (value === null) window.sessionStorage.removeItem(reviewKey)
+    else window.sessionStorage.setItem(reviewKey, value)
+  } catch {
+    // In private storage modes the current screen still guards an uncertain result.
+  }
+}

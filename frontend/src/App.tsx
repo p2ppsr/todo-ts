@@ -22,10 +22,10 @@ import GitHubIcon from '@mui/icons-material/GitHub'
 import { PushDrop, Utils, Transaction, LockingScript, type WalletOutput, WalletProtocol } from '@bsv/sdk'
 import { type Task } from './types/types'
 import { getSafeErrorMessage } from './utils/errorMessage'
-import { submittedTask, taskBroadcast } from './utils/taskDelivery'
+import { readTaskReview, rememberTaskReview, submittedTask, taskBroadcast, type TaskReview } from './utils/taskDelivery'
 import { taskWalletLabels } from './utils/taskWalletLabels'
 import { readTaskBasketTransactions } from './utils/taskBasket'
-import { connectTodoWallet, readRestoringWallet, taskReadIssue, taskRequestDeclined } from './utils/walletConnection'
+import { connectTodoWallet, readRestoringWallet, readTaskRows, taskReadIssue, taskRequestDeclined } from './utils/walletConnection'
 // This stylesheet also uses this for theming.
 import './App.scss'
 import BabbageGo from '@babbage/go'
@@ -148,13 +148,17 @@ const walletClient = new BabbageGo(wallet, {
 
 const App: React.FC = () => {
   // These are some state variables that control the app's interface.
-  const [unconfirmed, setUnconfirmed] = useState<'save' | 'completion' | null>(null)
+  const [unconfirmed, setUnconfirmed] = useState<TaskReview | null>(readTaskReview)
+  const [checkedTasks, setCheckedTasks] = useState(false)
+  const reviewing = useRef(false)
+  const reading = useRef(false)
   const [declined, setDeclined] = useState<'save' | 'completion' | null>(null)
   const [createOpen, setCreateOpen] = useState<boolean>(false)
   const taskDraft = useRef('')
   const taskInput = useRef<HTMLTextAreaElement>(null)
   const [createAmount, setCreateAmount] = useState<number>(DEFAULT_CREATE_AMOUNT)
   const [createLoading, setCreateLoading] = useState<boolean>(false)
+  const [unreadable, setUnreadable] = useState(0)
   const [tasksLoading, setTasksLoading] = useState<boolean>(true)
   const [tasksLoadIssue, setTasksLoadIssue] = useState<ReturnType<typeof taskReadIssue> | null>(null)
   const [tasks, setTasks] = useState<Task[]>([])
@@ -180,7 +184,7 @@ const App: React.FC = () => {
       const amount = params.get(P0_PREFILL_AMOUNT_PARAM)
       const completeTask = params.get(P0_COMPLETE_TASK_PARAM)
       const shouldOpen = params.get(P0_PREFILL_OPEN_PARAM) === '1' || task !== null || amount !== null
-      if (!shouldOpen && completeTask === null) return
+      if (readTaskReview() !== null || (!shouldOpen && completeTask === null)) return
 
       if (completeTask !== null) {
         setCompleteOpen(false)
@@ -226,7 +230,7 @@ const App: React.FC = () => {
   }, [])
 
   useEffect(() => {
-    if (p0CompleteTask === null || tasksLoading) return
+    if (p0CompleteTask === null || tasksLoading || unconfirmed !== null) return
 
     const cachedTask = getP0CachedTask(p0CompleteTask)
     if (cachedTask !== null) {
@@ -249,7 +253,7 @@ const App: React.FC = () => {
     setSelectedTask(task)
     setCompleteOpen(true)
     setP0CompleteTask(null)
-  }, [p0CompleteTask, tasks, tasksLoading, tasksLoadAttempted])
+  }, [p0CompleteTask, tasks, tasksLoading, tasksLoadAttempted, unconfirmed])
 
   /**
    * Handle submission of a new ToDo task.
@@ -257,7 +261,7 @@ const App: React.FC = () => {
    */
   const handleCreateSubmit = async (e: FormEvent<HTMLFormElement>): Promise<void> => {
     e.preventDefault() // Stop the HTML form from reloading the page.
-    if (createLoading || unconfirmed !== null) return
+    if (createLoading || unconfirmed !== null || reviewing.current || reading.current) return
     let phase: 'draft' | 'review' | 'returned' = 'draft'
     setDeclined(null)
     try {
@@ -272,6 +276,7 @@ const App: React.FC = () => {
       }
 
       // Now, we start a loading bar before the encryption and heavy lifting.
+      reviewing.current = true
       setCreateLoading(true)
 
       // We can take the user's input from the text field (their new task), and
@@ -315,6 +320,7 @@ const App: React.FC = () => {
       // new token with the blockchain. On the MetaNet, Actions are anything
       // that a user does, and all Actions take the form of Bitcoin
       // transactions.
+      rememberTaskReview('save')
       phase = 'review'
       const newToDoToken = await walletClient.createAction({
         // This Bitcoin transaction ("Action" with a capital A) has one output,
@@ -351,6 +357,7 @@ const App: React.FC = () => {
         setUnconfirmed('save')
         return
       }
+      rememberTaskReview(null)
       const newTask: Task = {
         task: createTask,
         sats: Number(createAmount),
@@ -380,6 +387,7 @@ const App: React.FC = () => {
       setCreateOpen(false)
     } catch (e) {
       if (taskRequestDeclined(e, phase)) {
+        rememberTaskReview(null)
         setDeclined('save')
       } else if (phase !== 'draft') {
         setCreateOpen(false)
@@ -388,17 +396,20 @@ const App: React.FC = () => {
         toast.error(getSafeErrorMessage(e, 'Could not prepare the task.'))
       }
       setCreateLoading(false)
+    } finally {
+      reviewing.current = false
     }
   }
 
   // Redeems the ToDo token, marking the selected task as completed.
   const handleCompleteSubmit = async (e: FormEvent<HTMLFormElement>): Promise<void> => {
     e.preventDefault()
-    if (completeLoading || unconfirmed !== null) return
+    if (completeLoading || unconfirmed !== null || reviewing.current || reading.current) return
     let reference: string | undefined
     let signingRequested = false
     try {
       setDeclined(null)
+      reviewing.current = true
       setCompleteLoading(true)
 
       if (selectedTask === null) {
@@ -406,6 +417,7 @@ const App: React.FC = () => {
       }
       const completionWasRequestedByP0 = completeIsP0
 
+      rememberTaskReview('completion')
       const { signableTransaction } = await walletClient.createAction({
         description: taskWalletLabels.complete.action,
         // These are inputs, which unlock Bitcoin tokens.
@@ -472,6 +484,7 @@ const App: React.FC = () => {
         setUnconfirmed('completion')
         return
       }
+      rememberTaskReview(null)
       setCompleteOpen(false)
 
       // Finally, we let the user know about the good news, and that their
@@ -500,6 +513,7 @@ const App: React.FC = () => {
         try {
           const result = await walletClient.abortAction({ reference })
           if (!result.aborted) throw new Error('Unable to confirm cancellation')
+          rememberTaskReview(null)
         } catch (cleanupError) {
           console.error('Task completion could not be cancelled:', cleanupError)
           setCompleteOpen(false)
@@ -508,6 +522,7 @@ const App: React.FC = () => {
         }
       }
       if (taskRequestDeclined(e, signingRequested ? 'signing' : 'review')) {
+        rememberTaskReview(null)
         setDeclined('completion')
         return
       }
@@ -519,6 +534,7 @@ const App: React.FC = () => {
       }
       console.error(e)
     } finally {
+      reviewing.current = false
       setCompleteLoading(false)
     }
   }
@@ -537,10 +553,14 @@ const App: React.FC = () => {
   // This loads a user's existing ToDo tokens from their token basket
   // whenever the page loads. This populates their ToDo list.
   // A basket is just a way to keep track of different kinds of Bitcoin tokens.
-  const loadTasks = async () => {
+  const loadTasks = async (checkingPayment = false) => {
+    if (reading.current || reviewing.current) return
+    reading.current = true
     try {
       setTasksLoading(true)
       setTasksLoadIssue(null)
+      setCheckedTasks(false)
+      setUnreadable(0)
 
       // We use a function called "listOutputs" to fetch this
       // user's current ToDo tokens from their basket. Tokens are just a way
@@ -558,7 +578,7 @@ const App: React.FC = () => {
       const basketBeef = readTaskBasketTransactions(tasksFromBasket)
       if (basketBeef === null) {
         setTasks([])
-        setUnconfirmed(null)
+        if (checkingPayment) setCheckedTasks(true)
         return
       }
       const atomicBeefByTxid = new Map<string, number[]>()
@@ -567,7 +587,7 @@ const App: React.FC = () => {
       // decode and decrypt the tasks we got from the basket. When the tasks
       // were created, they were encrypted so that only this user could read
       // them.
-      const decryptedTasks = await Promise.all(tasksFromBasket.outputs.map(async (task: WalletOutput): Promise<Task> => {
+      const result = await readTaskRows(tasksFromBasket.outputs, async (task: WalletOutput): Promise<Task> => {
         const [txid, outputIndexText] = task.outpoint.split('.')
         const outputIndex = Number(outputIndexText)
         if (!Number.isSafeInteger(outputIndex) || outputIndex < 0) {
@@ -593,18 +613,19 @@ const App: React.FC = () => {
             keyID: KEY_ID
           }))
 
-          return {
-            lockingScript: lockingScript.toHex(),
-            outpoint: task.outpoint,
-            sats: task.satoshis ?? 0,
-            task: Utils.toUTF8(decryptedTaskNumArray.plaintext),
-            beef: atomicBeef
-          }
-      }))
+        return {
+          lockingScript: lockingScript.toHex(),
+          outpoint: task.outpoint,
+          sats: task.satoshis ?? 0,
+          task: Utils.toUTF8(decryptedTaskNumArray.plaintext),
+          beef: atomicBeef
+        }
+      })
 
-      // We reverse the list, so the newest tasks show up at the top
-      setTasks(decryptedTasks.reverse())
-      setUnconfirmed(null)
+      setTasks(result.readable.reverse())
+      setUnreadable(result.unreadable)
+      // A missing item could be the payment still being checked.
+      if (checkingPayment && result.unreadable === 0) setCheckedTasks(true)
     } catch (e) {
       // Any larger errors are also handled. If these steps fail, maybe the
       // user didn't give our app the right permissions, and we couldn't use
@@ -612,8 +633,8 @@ const App: React.FC = () => {
 
       setTasks([])
       setTasksLoadIssue(taskReadIssue(e))
-      console.error(e)
     } finally {
+      reading.current = false
       setTasksLoadAttempted(true)
       setTasksLoading(false)
     }
@@ -658,11 +679,25 @@ const App: React.FC = () => {
         </Toolbar>
       </AppBar>
       {unconfirmed !== null && (
-        <Alert severity="warning" action={<Button color="inherit" disabled={tasksLoading} onClick={() => { void loadTasks() }}>Check tasks</Button>}>
+        <Alert severity="warning">
           {unconfirmed === 'save' ? 'Save not confirmed.' : 'Completion not confirmed.'} Check wallet activity before trying again.
+          <div>
+            <Button color="inherit" disabled={tasksLoading} onClick={() => { void loadTasks(true) }}>Check tasks</Button>
+            {checkedTasks && (
+              <Button color="inherit" onClick={() => {
+                rememberTaskReview(null)
+                taskDraft.current = ''
+                setCreateAmount(DEFAULT_CREATE_AMOUNT)
+                setSelectedTask(null)
+                setP0CompleteTask(null)
+                setCheckedTasks(false)
+                setUnconfirmed(null)
+              }}>I checked wallet activity</Button>
+            )}
+          </div>
         </Alert>
       )}
-      {tasks.length >= 1 && unconfirmed === null && (
+      {tasks.length >= 1 && !tasksLoading && unconfirmed === null && (
         <AddMoreFab color='primary' aria-label='Add task' disabled={unconfirmed !== null} onClick={openCreateModal}>
           <AddIcon />
         </AddMoreFab>
@@ -695,14 +730,21 @@ const App: React.FC = () => {
                         : 'Could not load your tasks. Open your wallet, check that ToDo is enabled, then try again.'}
               </Alert>
             )}
+            {unreadable > 0 && (
+              <Alert severity="warning" action={unconfirmed === null
+                ? <Button color="inherit" onClick={() => { void loadTasks() }}>Check again</Button>
+                : undefined}>
+                {unreadable === 1 ? 'One task couldn’t be opened.' : `${unreadable} tasks couldn’t be opened.`} Check that you’re using the right wallet profile.
+              </Alert>
+            )}
             <List>
-              {tasksLoadIssue === null && tasks.length === 0 && (
+              {unconfirmed === null && tasksLoadIssue === null && unreadable === 0 && tasks.length === 0 && (
                 <NoItems container direction='column' justifyContent='center' alignItems='center'>
                   <Grid item justifyContent="center" alignItems="center">
                     <Typography variant='h4'>No ToDo Items</Typography>
                   </Grid>
                   <Grid item justifyContent="center" alignItems="center" sx={{ paddingTop: '2.5em', marginBottom: '1em' }}>
-                    <Button variant='contained' startIcon={<AddIcon />} disabled={unconfirmed !== null} onClick={openCreateModal}>
+                    <Button variant='contained' startIcon={<AddIcon />} onClick={openCreateModal}>
                       Add task
                     </Button>
                   </Grid>
