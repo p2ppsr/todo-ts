@@ -12,11 +12,12 @@ export function connectTodoWallet(page: Window & WalletPage) {
   return { wallet, embedded }
 }
 
-export function taskReadIssue(error: unknown): 'access-denied' | 'paused' | 'opening' | 'unavailable' {
+export function taskReadIssue(error: unknown): 'access-denied' | 'paused' | 'opening' | 'interrupted' | 'unavailable' {
   if (error instanceof Error) {
-    const walletError = error as Error & { permissionDenied?: unknown, code?: unknown }
+    const walletError = error as Error & { permissionDenied?: unknown, code?: unknown, walletInterrupted?: unknown }
+    if (walletError.walletInterrupted === true) return 'interrupted'
     if (walletError.permissionDenied === true || walletError.code === 'ERR_PERMISSION_DENIED') return 'access-denied'
-    if (/^wallet (profile is changing|is not ready yet)\b/i.test(walletError.message)) return 'opening'
+    if (/^(?:wallet (?:profile is changing|is not ready yet)|your wallet is opening or changing profiles)\b/i.test(walletError.message)) return 'opening'
     if (/^(this app is paused on this device|wallet access is paused for this site)\b/i.test(walletError.message)) return 'paused'
   }
   return 'unavailable'
