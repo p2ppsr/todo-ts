@@ -73,3 +73,40 @@ test('unknown or contradictory wallet outcomes are never described as a cancella
       Object.assign(new Error('Request denied'), { permissionDenied: true, [key]: 'ambiguous' }))
   ]) assert.equal(taskRequestDeclined(error, 'review'), false)
 })
+
+test('slow startup can finish after the first ten seconds without losing the original list', async () => {
+  const waits: number[] = []
+  const tasks = await readRestoringWallet(async () => {
+    if (waits.length < 4) throw new Error('Wallet profile is changing. Wait for it to finish before trying again.')
+    return ['existing task']
+  }, async ms => { waits.push(ms) })
+  assert.deepEqual(tasks, ['existing task'])
+  assert.ok(waits.reduce((sum, ms) => sum + ms, 0) > 10000)
+})
+
+test('a wallet that is still opening gets a bounded wait and its own read issue', async () => {
+  const opening = new Error('Wallet is not ready yet.')
+  let delay = 0
+  let attempts = 0
+  await assert.rejects(readRestoringWallet(async () => {
+    attempts++
+    throw opening
+  }, async ms => { delay += ms }), opening)
+  assert.equal(taskReadIssue(opening), 'opening')
+  assert.ok(delay >= 15000 && delay <= 30000)
+  assert.ok(attempts <= 8)
+})
+
+test('denial takes precedence over retryable wording, connectivity and other errors are not retried', async () => {
+  for (const error of [
+    Object.assign(new Error('Wallet is not ready yet.'), { permissionDenied: true }),
+    Object.assign(new Error('Wallet profile is changing.'), { code: 'ERR_PERMISSION_DENIED' }),
+    new Error('Wallet access is paused for this site.'),
+    new Error('Network request failed'),
+    new Error('Wallet request canceled because the app backgrounded.')
+  ]) {
+    await assert.rejects(readRestoringWallet(async () => { throw error }, async () => {
+      assert.fail('only a wallet opening notice can be retried')
+    }), error)
+  }
+})
