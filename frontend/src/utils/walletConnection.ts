@@ -12,10 +12,11 @@ export function connectTodoWallet(page: Window & WalletPage) {
   return { wallet, embedded }
 }
 
-export function taskReadIssue(error: unknown): 'access-denied' | 'paused' | 'unavailable' {
+export function taskReadIssue(error: unknown): 'access-denied' | 'paused' | 'opening' | 'unavailable' {
   if (error instanceof Error) {
     const walletError = error as Error & { permissionDenied?: unknown, code?: unknown }
     if (walletError.permissionDenied === true || walletError.code === 'ERR_PERMISSION_DENIED') return 'access-denied'
+    if (/^wallet (profile is changing|is not ready yet)\b/i.test(walletError.message)) return 'opening'
     if (/^(this app is paused on this device|wallet access is paused for this site)\b/i.test(walletError.message)) return 'paused'
   }
   return 'unavailable'
@@ -28,14 +29,16 @@ export function taskRequestDeclined(error: unknown, phase: 'draft' | 'review' | 
     !['txid', 'tx', 'sendWithResults', 'signableTransaction', 'reference'].some(key => key in error)
 }
 
-const restoreRetryDelays = [1500, 3000, 5000]
+// Cold starts can outlast the first ten seconds. Bound the extra wait to
+// 24.5 seconds per read, never replaying a denied request or a wallet write.
+const restoreRetryDelays = [1500, 3000, 5000, 5000, 5000, 5000]
 
 export async function readRestoringWallet<T>(read: () => Promise<T>, pause = (delay: number) => new Promise<void>(resolve => setTimeout(resolve, delay))): Promise<T> {
   for (const delay of restoreRetryDelays) {
     try {
       return await read()
     } catch (error) {
-      if (!(error instanceof Error) || !/^wallet (profile is changing|is not ready yet)\b/i.test(error.message)) throw error
+      if (taskReadIssue(error) !== 'opening') throw error
       await pause(delay)
     }
   }

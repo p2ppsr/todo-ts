@@ -682,7 +682,12 @@ const App: React.FC = () => {
       )}
 
       {tasksLoading
-        ? (<LoadingBar />)
+        ? (
+          <div role="status">
+            <LoadingBar />
+            <Typography align="center">Loading tasks from your wallet…</Typography>
+          </div>
+        )
         : (
           <>
             {tasksLoadIssue !== null && (
@@ -696,7 +701,9 @@ const App: React.FC = () => {
                   ? 'ToDo needs wallet access to show your tasks.'
                   : tasksLoadIssue === 'paused'
                     ? `ToDo is paused on this device. Resume it in ${embedded ? 'Apps & Permissions' : 'Manage App'}, then try again.`
-                    : 'Could not load your tasks. Open your wallet, check that ToDo is enabled, then try again.'}
+                    : tasksLoadIssue === 'opening'
+                      ? 'Your wallet is still opening. Try again in a moment.'
+                      : 'Could not load your tasks. Open your wallet, check that ToDo is enabled, then try again.'}
               </Alert>
             )}
             <List>
