@@ -255,6 +255,22 @@ const App: React.FC = () => {
     setP0CompleteTask(null)
   }, [p0CompleteTask, tasks, tasksLoading, tasksLoadAttempted, unconfirmed])
 
+  // Recheck at submission in case another tab started a wallet request.
+  const beginTaskReview = (kind: TaskReview): boolean => {
+    const pending = readTaskReview()
+    if (pending === null && rememberTaskReview(kind)) return true
+    setCreateLoading(false)
+    if (pending !== null) {
+      setCreateOpen(false)
+      setCompleteOpen(false)
+      setCheckedTasks(false)
+      setUnconfirmed(pending)
+    } else {
+      toast.error('Enable browser storage to continue. Nothing was sent.')
+    }
+    return false
+  }
+
   /**
    * Handle submission of a new ToDo task.
    * Encrypts the task text and creates a PushDrop token locked for the current user.
@@ -320,7 +336,7 @@ const App: React.FC = () => {
       // new token with the blockchain. On the MetaNet, Actions are anything
       // that a user does, and all Actions take the form of Bitcoin
       // transactions.
-      rememberTaskReview('save')
+      if (!beginTaskReview('save')) return
       phase = 'review'
       const newToDoToken = await walletClient.createAction({
         // This Bitcoin transaction ("Action" with a capital A) has one output,
@@ -417,7 +433,7 @@ const App: React.FC = () => {
       }
       const completionWasRequestedByP0 = completeIsP0
 
-      rememberTaskReview('completion')
+      if (!beginTaskReview('completion')) return
       const { signableTransaction } = await walletClient.createAction({
         description: taskWalletLabels.complete.action,
         // These are inputs, which unlock Bitcoin tokens.
@@ -680,7 +696,7 @@ const App: React.FC = () => {
       </AppBar>
       {unconfirmed !== null && (
         <Alert severity="warning">
-          {unconfirmed === 'save' ? 'Save not confirmed.' : 'Completion not confirmed.'} Check wallet activity before trying again.
+          {unconfirmed === 'save' ? 'Save not confirmed.' : 'Completion not confirmed.'} Your wallet may still have funds on hold. Check activity before trying again.
           <div>
             <Button color="inherit" disabled={tasksLoading} onClick={() => { void loadTasks(true) }}>Check tasks</Button>
             {checkedTasks && (
