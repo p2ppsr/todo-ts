@@ -731,12 +731,15 @@ const App: React.FC = () => {
             {tasksLoadIssue !== null && (
               <Alert
                 severity={tasksLoadIssue === 'unavailable' ? 'error' : 'info'}
-                action={<Button color='inherit' onClick={() => { void loadTasks() }}>
-                  {tasksLoadIssue === 'access-denied' ? 'Ask again' : tasksLoadIssue === 'interrupted' ? 'Load tasks' : 'Retry'}
+                sx={tasksLoadIssue === 'signed-out' ? { '& .MuiAlert-message': { minWidth: 0 }, flexWrap: 'wrap', '& .MuiAlert-action': { marginLeft: 0, paddingTop: 1 } } : undefined}
+                action={<Button color='inherit' sx={tasksLoadIssue === 'signed-out' ? { minHeight: 44 } : undefined} onClick={() => { void loadTasks() }}>
+                  {tasksLoadIssue === 'access-denied' ? 'Ask again' : tasksLoadIssue === 'interrupted' || tasksLoadIssue === 'signed-out' ? 'Load tasks' : 'Retry'}
                 </Button>}
               >
                 {tasksLoadIssue === 'access-denied'
                   ? 'ToDo needs wallet access to show your tasks.'
+                  : tasksLoadIssue === 'signed-out'
+                    ? 'Set up or sign in to your wallet, then return here and choose Load tasks.'
                   : tasksLoadIssue === 'paused'
                     ? `ToDo is paused on this device. Resume it in ${embedded ? 'Apps & Permissions' : 'Manage App'}, then try again.`
                     : tasksLoadIssue === 'opening'
