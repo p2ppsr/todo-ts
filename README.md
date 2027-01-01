@@ -64,3 +64,29 @@ The one constant is `deployment-info.json`.
 ## License
 
 [Open BSV License](./LICENSE.txt)
+
+
+## Published wallet packages
+
+The frontend pins SDK 4.6.0, Message Box client 2.11.0 and Authsocket client
+2.1.11, with one SDK instance across Babbage Go and Satoshi Shop. The narrow
+Satoshi Shop override is qualified through its wallet identity and received
+Atomic BEEF path against the actual SDK wallet client. Babbage Go retains
+the app's funding prompts, with platform/developer support outputs disabled
+as before. Unused React prompt and async-effect dependencies are removed.
+
+`npm test` in `frontend` includes complete task encryption, PushDrop locking,
+full transaction evidence, JSON cold-cache recovery, task read/decryption and
+redemption with an independently validated signature. These use synthetic
+owned transactions and a synthetic Merkle anchor; they do not broadcast or
+claim chain SPV, live funding, native-wallet permission-token behavior or
+production release approval. The BRC-116 manifest requests task access without
+a spending allowance; qualify real permissions and payment prompts with the
+signed wallet before release.
+
+The root CARS/LARS packages are development and deployment tools. Their
+separate nested SDK 2 dependencies remain within their declared ranges; they
+are not part of the shipped frontend bundle. The root direct SDK is 4.6.0,
+and the former global override is removed so legacy tools are not silently
+forced onto an unsupported API. Keep the app runtime graph and operational
+CLI versions distinct when auditing or releasing.
