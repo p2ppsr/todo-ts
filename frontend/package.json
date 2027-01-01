@@ -6,18 +6,18 @@
   "license": "Open BSV License",
   "dependencies": {
     "@babbage/go": "^0.1.20",
-    "@bsv/sdk": "^2.5.0",
+    "@bsv/sdk": "4.6.0",
     "@emotion/react": "^11.13.0",
     "@emotion/styled": "^11.13.0",
     "@mui/icons-material": "^5.16.4",
     "@mui/material": "^5.16.7",
     "@mui/system": "^5.16.7",
     "@types/jest": "^29.5.11",
-    "metanet-react-prompt": "^1.0.6",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-toastify": "^10.0.5",
-    "use-async-effect": "^2.2.7"
+    "@bsv/message-box-client": "2.11.0",
+    "@bsv/authsocket-client": "2.1.11"
   },
   "scripts": {
     "start": "vite",
@@ -72,6 +72,8 @@
     "vite": "6.4.3"
   },
   "overrides": {
-    "@bsv/sdk": "$@bsv/sdk"
+    "satoshi-shop-client": {
+      "@bsv/sdk": "$@bsv/sdk"
+    }
   }
 }

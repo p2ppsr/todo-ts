@@ -22,9 +22,6 @@
     "vite": "^5.4.19"
   },
   "dependencies": {
-    "@bsv/sdk": "^2.5.0"
-  },
-  "overrides": {
-    "@bsv/sdk": "$@bsv/sdk"
+    "@bsv/sdk": "4.6.0"
   }
 }
