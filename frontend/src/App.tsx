@@ -24,6 +24,7 @@ import { type Task } from './types/types'
 import { getSafeErrorMessage } from './utils/errorMessage'
 import { readTaskReview, rememberTaskReview, submittedTask, taskBroadcast, type TaskReview } from './utils/taskDelivery'
 import { taskWalletLabels } from './utils/taskWalletLabels'
+import { parseTaskCache, serializeTaskCache, type TaskCache } from './utils/taskCache'
 import { readTaskBasketTransactions } from './utils/taskBasket'
 import { connectTodoWallet, readRestoringWallet, readTaskRows, taskReadIssue, taskRequestDeclined } from './utils/walletConnection'
 // This stylesheet also uses this for theming.
@@ -41,33 +42,20 @@ const P0_PREFILL_OPEN_PARAM = 'p0OpenCreate'
 const P0_IMMEDIATE_BROADCAST_PARAM = 'p0ImmediateBroadcast'
 const P0_COMPLETE_TASK_PARAM = 'p0CompleteTask'
 const P0_TASK_CACHE_KEY = 'todo-ts:p0-task-cache:v1'
-const P0_MAX_CACHED_TASKS = 20
-
-interface P0CachedTask extends Task {
-  savedAt: number
-}
-
-type P0TaskCache = Record<string, P0CachedTask>
-
-const readP0TaskCache = (): P0TaskCache => {
+const readP0TaskCache = (): TaskCache => {
   try {
     const rawCache = window.localStorage.getItem(P0_TASK_CACHE_KEY)
     if (rawCache === null) return {}
-    const parsedCache = JSON.parse(rawCache)
-    if (parsedCache === null || typeof parsedCache !== 'object' || Array.isArray(parsedCache)) return {}
-    return parsedCache as P0TaskCache
+    return parseTaskCache(rawCache)
   } catch (error) {
     console.warn('Failed to read P0 task cache:', error)
     return {}
   }
 }
 
-const writeP0TaskCache = (cache: P0TaskCache): void => {
+const writeP0TaskCache = (cache: TaskCache): void => {
   try {
-    const entries = Object.entries(cache)
-      .sort(([, left], [, right]) => right.savedAt - left.savedAt)
-      .slice(0, P0_MAX_CACHED_TASKS)
-    window.localStorage.setItem(P0_TASK_CACHE_KEY, JSON.stringify(Object.fromEntries(entries)))
+    window.localStorage.setItem(P0_TASK_CACHE_KEY, serializeTaskCache(cache))
   } catch (error) {
     console.warn('Failed to write P0 task cache:', error)
   }
@@ -83,8 +71,9 @@ const cacheP0Task = (task: Task): void => {
 }
 
 const getP0CachedTask = (taskName: string): Task | null => {
-  const cachedTask = readP0TaskCache()[taskName]
-  if (cachedTask === undefined) return null
+  const cache = readP0TaskCache()
+  if (!Object.prototype.hasOwnProperty.call(cache, taskName)) return null
+  const cachedTask = cache[taskName]
   const { savedAt: _savedAt, ...task } = cachedTask
   return task
 }

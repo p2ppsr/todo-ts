@@ -1,0 +1,45 @@
+name: Frontend quality
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    name: Node ${{ matrix.node }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22.23.4, 24.22.1]
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: Verify the runtime SDK graph
+        run: |
+          npm ls @bsv/sdk @bsv/message-box-client @bsv/authsocket-client --all
+          node --input-type=module - <<'JS'
+          import { readFileSync } from 'node:fs'
+          import assert from 'node:assert/strict'
+          const lock = JSON.parse(readFileSync('package-lock.json', 'utf8'))
+          const sdk = Object.entries(lock.packages).filter(([name]) => name.endsWith('/@bsv/sdk'))
+          assert.deepEqual(sdk.map(([name, entry]) => [name, entry.version]), [['node_modules/@bsv/sdk', '4.6.0']])
+          JS
+      - run: npm test
+      - run: npm run lint
+      - run: npx --no-install tsc --noEmit
+      - run: npm run build
+      - name: Audit shipped dependencies
+        run: npm audit --omit=dev --audit-level=high
