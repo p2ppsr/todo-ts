@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
-import { connectTodoWallet, readRestoringWallet, taskReadIssue, taskRequestDeclined } from '../src/utils/walletConnection.ts'
+import { readTaskRows, connectTodoWallet, readRestoringWallet, taskReadIssue, taskRequestDeclined } from '../src/utils/walletConnection.ts'
 
 test('an embedded page uses the installed native wallet without racing probes', async () => {
   let discoveryProbes = 0
@@ -141,4 +141,51 @@ test('only retry a read that the opening mobile wallet has not dispatched', asyn
   assert.equal(taskReadIssue(Object.assign(new Error(opening.message), { permissionDenied: true })), 'access-denied')
   assert.equal(taskReadIssue(new Error('Wallet profile changed while this call completed. Check the original operation before retrying.')), 'unavailable')
   assert.equal(taskRequestDeclined(opening, 'signing'), false)
+})
+
+test('the four-output case keeps readable tasks in order without retrying decryption', async () => {
+  const visited: number[] = []
+  const result = await readTaskRows([1, 2, 3, 4], async n => {
+    visited.push(n)
+    if (n % 2 === 0) throw new Error('Decryption failed!')
+    return n
+  })
+  assert.deepEqual(result, { readable: [1, 3], unreadable: 2 })
+  assert.deepEqual(visited, [1, 2, 3, 4])
+  assert.deepEqual(await readTaskRows([1], async () => { throw new Error('Decryption failed!') }),
+    { readable: [], unreadable: 1 })
+  assert.deepEqual(await readTaskRows([1], async n => n), { readable: [1], unreadable: 0 })
+})
+
+test('an interrupted or denied read cannot reveal partial results from another profile', async () => {
+  for (const e of [new Error('Profile changed'), new Error('Invalid task outpoint'),
+    Object.assign(new Error('Decryption failed!'), { permissionDenied: true }),
+    Object.assign(new Error('Decryption failed!'), { walletInterrupted: true })]) {
+    await assert.rejects(readTaskRows([1, 2], async n => {
+      if (n === 2) throw e
+      return n
+    }), error => error === e)
+  }
+})
+
+test('a signed-out wallet settles immediately without automatic opening retries', async () => {
+  const errors = [
+    new Error('Sign in to your wallet to continue.'),
+    Object.assign(new Error('Wallet is not ready yet.'), { errorCode: 'WALLET_NOT_AUTHENTICATED' }),
+    Object.assign(new Error('Sign-in required'), { code: 'WALLET_NOT_AUTHENTICATED' })
+  ]
+  for (const error of errors) {
+    let reads = 0
+    await assert.rejects(readRestoringWallet(async () => {
+      reads++
+      throw error
+    }, async () => assert.fail('signed-out reads must not retry automatically')), candidate => candidate === error)
+    assert.equal(reads, 1)
+    assert.equal(taskReadIssue(error), 'signed-out')
+    for (const phase of ['draft', 'review', 'signing', 'returned'] as const) assert.equal(taskRequestDeclined(error, phase), false)
+    await assert.rejects(readTaskRows([1, 2], async n => { if (n === 2) throw error; return n }), candidate => candidate === error)
+  }
+  assert.equal(taskReadIssue(Object.assign(new Error(errors[0].message), { walletInterrupted: true })), 'interrupted')
+  assert.equal(taskReadIssue(Object.assign(new Error(errors[0].message), { permissionDenied: true })), 'access-denied')
+  assert.equal(taskReadIssue(Object.assign(new Error('Request stopped'), { code: 1 })), 'unavailable')
 })

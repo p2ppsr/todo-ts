@@ -12,11 +12,12 @@ export function connectTodoWallet(page: Window & WalletPage) {
   return { wallet, embedded }
 }
 
-export function taskReadIssue(error: unknown): 'access-denied' | 'paused' | 'opening' | 'interrupted' | 'unavailable' {
+export function taskReadIssue(error: unknown): 'access-denied' | 'signed-out' | 'paused' | 'opening' | 'interrupted' | 'unavailable' {
   if (error instanceof Error) {
-    const walletError = error as Error & { permissionDenied?: unknown, code?: unknown, walletInterrupted?: unknown }
+    const walletError = error as Error & { permissionDenied?: unknown, code?: unknown, errorCode?: unknown, walletInterrupted?: unknown }
     if (walletError.walletInterrupted === true) return 'interrupted'
     if (walletError.permissionDenied === true || walletError.code === 'ERR_PERMISSION_DENIED') return 'access-denied'
+    if (walletError.errorCode === 'WALLET_NOT_AUTHENTICATED' || walletError.code === 'WALLET_NOT_AUTHENTICATED' || walletError.message === 'Sign in to your wallet to continue.') return 'signed-out'
     if (/^(?:wallet (?:profile is changing|is not ready yet)|your wallet is opening or changing profiles)\b/i.test(walletError.message)) return 'opening'
     if (/^(this app is paused on this device|wallet access is paused for this site)\b/i.test(walletError.message)) return 'paused'
   }
@@ -44,4 +45,25 @@ export async function readRestoringWallet<T>(read: () => Promise<T>, pause = (de
     }
   }
   return await read()
+}
+
+// A wallet may have older outputs that the current profile cannot decrypt.
+// Only the wallet's item-level decryption error permits a partial list.
+// Denial, interruption, missing data or a changed wallet invalidate the read.
+export async function readTaskRows<T, U>(outputs: T[], read: (output: T) => Promise<U>) {
+  const results = await Promise.allSettled(outputs.map(read))
+  const readable: U[] = []
+  let unreadable = 0
+  for (const result of results) {
+    if (result.status === 'fulfilled') {
+      readable.push(result.value)
+      continue
+    }
+    const error: unknown = result.reason
+    if (!(error instanceof Error) || error.message !== 'Decryption failed!' || taskReadIssue(error) !== 'unavailable') {
+      throw error
+    }
+    unreadable++
+  }
+  return { readable, unreadable }
 }

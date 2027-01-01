@@ -16,3 +16,11 @@ test('a nonempty basket still requires the transactions needed to redeem its tas
   const beef = new Beef().toBinary()
   assert.ok(readTaskBasketTransactions({ ...result, BEEF: beef }) instanceof Beef)
 })
+
+test('a partial or contradictory output page cannot certify an empty or complete wallet', () => {
+  const BEEF = new Beef().toBinary()
+  for (const totalOutputs of [1, -1, NaN]) {
+    assert.throws(() => readTaskBasketTransactions({ totalOutputs, outputs: [], BEEF }), /incomplete/)
+  }
+  assert.throws(() => readTaskBasketTransactions({ totalOutputs: 2, outputs: [{ outpoint: 'a.0', satoshis: 1 }], BEEF }), /incomplete/)
+})
