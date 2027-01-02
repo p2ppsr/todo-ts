@@ -1,4 +1,4 @@
-import { WalletClient, WERR_INSUFFICIENT_FUNDS } from '@bsv/sdk'
+import { WalletClient, WalletError, walletErrors, WERR_INSUFFICIENT_FUNDS } from '@bsv/sdk'
 
 interface WalletPage {
   CWI?: object
@@ -24,13 +24,12 @@ export function taskReadIssue(error: unknown): 'access-denied' | 'signed-out' | 
   return 'unavailable'
 }
 
-export type TaskRefusal = 'denied' | 'funds'
-
-// Only accept the initial wallet decision. Even a denial after signAction,
-// or a refusal mixed with transaction data, needs a wallet activity check.
-export function taskRequestRefusal(error: unknown, phase: 'draft' | 'review' | 'signing' | 'returned'): TaskRefusal | null {
-  if ((phase !== 'draft' && phase !== 'review') || !(error instanceof Error)) return null
-  if (Object.getPrototypeOf(error) !== Error.prototype && !(error instanceof WERR_INSUFFICIENT_FUNDS)) return null
+// These codes are hints only. Wallet bridges can drop contradictory
+// transaction fields, so no dispatched request is cleared on an error.
+export function taskReviewHint(error: unknown): 'denied' | 'funds' | null {
+  if (!(error instanceof Error)) return null
+  const sdkError = error instanceof WERR_INSUFFICIENT_FUNDS || error instanceof WalletError
+  if (Object.getPrototypeOf(error) !== Error.prototype && !sdkError) return null
   const fields: Record<string, PropertyDescriptor> = Object.getOwnPropertyDescriptors(error)
   const code = fields.code?.value
   const denied = fields.permissionDenied?.value
@@ -39,17 +38,16 @@ export function taskRequestRefusal(error: unknown, phase: 'draft' | 'review' | '
   const standard = ['message', 'stack', 'name', 'code', 'line', 'column', 'sourceURL', 'fileName', 'lineNumber', 'columnNumber']
   const hasOnly = (...extra: string[]) => Object.keys(fields).every(key =>
     (standard.includes(key) || extra.includes(key)) && (key === 'stack' || 'value' in fields[key]))
-  if (hasOnly('permissionDenied') && (name === undefined || name === 'Error') &&
+  if (!sdkError && hasOnly('permissionDenied') && (name === undefined || name === 'Error') &&
       ((code === 'ERR_PERMISSION_DENIED' && (denied === undefined || denied === true)) ||
         (code === 1 && denied === true))) return 'denied'
 
-  if (phase !== 'review' || !hasOnly('isError', 'totalSatoshisNeeded', 'moreSatoshisNeeded')) return null
-  if (name !== undefined && name !== 'Error' && name !== 'WERR_INSUFFICIENT_FUNDS' &&
-      !(error instanceof WERR_INSUFFICIENT_FUNDS)) return null
+  if (!hasOnly('isError', 'totalSatoshisNeeded', 'moreSatoshisNeeded')) return null
+  if (!sdkError && name !== undefined && name !== 'Error' && name !== 'WERR_INSUFFICIENT_FUNDS') return null
   if (fields.isError && fields.isError.value !== true) return null
-  // The embedded bridge forwards just the numeric code. HTTPWalletJSON
+  // The embedded and binary bridges forward the numeric code. HTTPWalletJSON
   // reconstructs the full SDK error, including both amounts.
-  if (code !== 7 && code !== 'WERR_INSUFFICIENT_FUNDS') return null
+  if (code !== walletErrors.insufficientFunds && code !== 'WERR_INSUFFICIENT_FUNDS') return null
   if (fields.totalSatoshisNeeded || fields.moreSatoshisNeeded) {
     const total = fields.totalSatoshisNeeded?.value
     const more = fields.moreSatoshisNeeded?.value

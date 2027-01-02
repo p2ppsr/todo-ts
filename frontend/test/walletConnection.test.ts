@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
-import { readTaskRows, connectTodoWallet, readRestoringWallet, taskReadIssue, taskRequestRefusal } from '../src/utils/walletConnection.ts'
+import { readTaskRows, connectTodoWallet, readRestoringWallet, taskReadIssue, taskReviewHint } from '../src/utils/walletConnection.ts'
 
 test('an embedded page uses the installed native wallet without racing probes', async () => {
   let discoveryProbes = 0
@@ -52,18 +52,15 @@ test('task read feedback distinguishes wallet denial from failed or incomplete r
   assert.equal(taskReadIssue(Object.assign(new Error('Missing response'), { permissionDenied: false })), 'unavailable')
 })
 
-test('a typed denial can reassure the user only while awaiting a wallet decision', () => {
+test('a typed denial supplies context for the activity check', () => {
   const denied = Object.assign(new Error('Permission denied.'), { permissionDenied: true, code: 1 })
   const code = Object.assign(new Error('User declined'), { code: 'ERR_PERMISSION_DENIED' })
   for (const error of [denied, code]) {
-    assert.equal(taskRequestRefusal(error, 'draft'), 'denied')
-    assert.equal(taskRequestRefusal(error, 'review'), 'denied')
-    assert.equal(taskRequestRefusal(error, 'signing'), null)
-    assert.equal(taskRequestRefusal(error, 'returned'), null)
+    assert.equal(taskReviewHint(error), 'denied')
   }
 })
 
-test('unknown or contradictory wallet outcomes are never described as a cancellation', () => {
+test('unknown or contradictory wallet outcomes supply no denial hint', () => {
   for (const error of [
     new Error('Permission denied.'),
     new Error('Lost connection'),
@@ -71,7 +68,7 @@ test('unknown or contradictory wallet outcomes are never described as a cancella
     { permissionDenied: true },
     ...['txid', 'tx', 'sendWithResults', 'signableTransaction', 'reference'].map(key =>
       Object.assign(new Error('Request denied'), { permissionDenied: true, [key]: 'ambiguous' }))
-  ]) assert.equal(taskRequestRefusal(error, 'review'), null)
+  ]) assert.equal(taskReviewHint(error), null)
 })
 
 test('slow startup can finish after the first ten seconds without losing the original list', async () => {
@@ -122,9 +119,7 @@ test('interrupted task loading stays read-only until the user explicitly asks ag
   assert.equal(taskReadIssue(interrupted), 'interrupted')
   assert.equal(taskReadIssue(Object.assign(new Error('Request stopped'), { code: 1 })), 'unavailable')
   assert.equal(taskReadIssue(Object.assign(new Error('Request stopped'), { walletInterrupted: 'true' })), 'unavailable')
-  assert.equal(taskRequestRefusal(interrupted, 'review'), null)
-  assert.equal(taskRequestRefusal(interrupted, 'signing'), null)
-  assert.equal(taskRequestRefusal(interrupted, 'returned'), null)
+  assert.equal(taskReviewHint(interrupted), null)
 })
 
 test('only retry a read that the opening mobile wallet has not dispatched', async () => {
@@ -139,8 +134,8 @@ test('only retry a read that the opening mobile wallet has not dispatched', asyn
   assert.equal(reads, 2)
   assert.equal(taskReadIssue(Object.assign(new Error(opening.message), { walletInterrupted: true })), 'interrupted')
   assert.equal(taskReadIssue(Object.assign(new Error(opening.message), { permissionDenied: true })), 'access-denied')
+  assert.equal(taskReviewHint(opening), null)
   assert.equal(taskReadIssue(new Error('Wallet profile changed while this call completed. Check the original operation before retrying.')), 'unavailable')
-  assert.equal(taskRequestRefusal(opening, 'signing'), null)
 })
 
 test('the four-output case keeps readable tasks in order without retrying decryption', async () => {
@@ -182,7 +177,7 @@ test('a signed-out wallet settles immediately without automatic opening retries'
     }, async () => assert.fail('signed-out reads must not retry automatically')), candidate => candidate === error)
     assert.equal(reads, 1)
     assert.equal(taskReadIssue(error), 'signed-out')
-    for (const phase of ['draft', 'review', 'signing', 'returned'] as const) assert.equal(taskRequestRefusal(error, phase), null)
+    assert.equal(taskReviewHint(error), null)
     await assert.rejects(readTaskRows([1, 2], async n => { if (n === 2) throw error; return n }), candidate => candidate === error)
   }
   assert.equal(taskReadIssue(Object.assign(new Error(errors[0].message), { walletInterrupted: true })), 'interrupted')
@@ -198,26 +193,23 @@ test('a denial cannot override a conflicting result, an interruption, or an unkn
     { code: 'ERR_PERMISSION_DENIED', name: 'AbortError' }
   ]) {
     const error = Object.assign(new Error('Declined'), { permissionDenied: true }, conflict)
-    assert.equal(taskRequestRefusal(error, 'review'), null)
+    assert.equal(taskReviewHint(error), null)
   }
   const inherited = Object.create(Object.assign(new Error('Declined'), { code: 'ERR_PERMISSION_DENIED' }))
   const getter = Object.defineProperty(new Error('Denied'), 'code', { get: () => assert.fail('do not invoke an error getter') })
-  assert.equal(taskRequestRefusal(inherited, 'review'), null)
+  assert.equal(taskReviewHint(inherited), null)
   const partial = Object.create(Object.assign(new Error('Interrupted'), { txid: 'ambiguous' }))
-  assert.equal(taskRequestRefusal(Object.assign(partial, { code: 'ERR_PERMISSION_DENIED' }), 'review'), null)
-  assert.equal(taskRequestRefusal(getter, 'review'), null)
+  assert.equal(taskReviewHint(Object.assign(partial, { code: 'ERR_PERMISSION_DENIED' })), null)
+  assert.equal(taskReviewHint(getter), null)
 })
 
-test('only an explicit initial shortfall can direct a manual wallet top-up', () => {
+test('only a typed shortfall can add a low balance hint', () => {
   for (const fields of [
     { code: 7 }, { code: 'WERR_INSUFFICIENT_FUNDS' },
     { code: 7, totalSatoshisNeeded: 12, moreSatoshisNeeded: 3, isError: true }
   ]) {
     const error = Object.assign(new Error('Low balance'), fields)
-    assert.equal(taskRequestRefusal(error, 'review'), 'funds')
-    for (const phase of ['draft', 'signing', 'returned'] as const) {
-      assert.equal(taskRequestRefusal(error, phase), null)
-    }
+    assert.equal(taskReviewHint(error), 'funds')
   }
   for (const conflict of [
     { code: '7' }, { code: 5, name: 'WERR_INSUFFICIENT_FUNDS' }, { walletInterrupted: true },
@@ -225,8 +217,8 @@ test('only an explicit initial shortfall can direct a manual wallet top-up', () 
     { moreSatoshisNeeded: 1 }, { totalSatoshisNeeded: 3, moreSatoshisNeeded: 4 },
     { totalSatoshisNeeded: 2, moreSatoshisNeeded: 0 }, { name: 'TimeoutError' }
   ]) {
-    assert.equal(taskRequestRefusal(Object.assign(new Error('Low balance'), { code: 7 }, conflict), 'review'), null)
+    assert.equal(taskReviewHint(Object.assign(new Error('Low balance'), { code: 7 }, conflict)), null)
   }
-  assert.equal(taskRequestRefusal(new Error('Insufficient funds'), 'review'), null)
-  assert.equal(taskRequestRefusal(Object.assign(new Error(), { name: 'WERR_INSUFFICIENT_FUNDS' }), 'review'), null)
+  assert.equal(taskReviewHint(new Error('Insufficient funds')), null)
+  assert.equal(taskReviewHint(Object.assign(new Error(), { name: 'WERR_INSUFFICIENT_FUNDS' })), null)
 })

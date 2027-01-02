@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { Beef, HTTPWalletJSON, LockingScript, MerklePath, PrivateKey, ProtoWallet, PushDrop, Spend, Transaction, UnlockingScript, Utils, WalletClient, type CreateActionArgs, type WalletInterface } from '@bsv/sdk'
-import { taskReadIssue, taskRequestRefusal } from '../src/utils/walletConnection.ts'
+import { Beef, HTTPWalletJSON, LockingScript, MerklePath, PrivateKey, ProtoWallet, PushDrop, Spend, Transaction, UnlockingScript, Utils, WalletClient, WalletWireProcessor, WalletWireTransceiver, WERR_INSUFFICIENT_FUNDS, type CreateActionArgs, type WalletInterface } from '@bsv/sdk'
+import { taskReadIssue, taskReviewHint } from '../src/utils/walletConnection.ts'
 import { readTaskBasketTransactions } from '../src/utils/taskBasket.ts'
 import { parseTaskCache, serializeTaskCache } from '../src/utils/taskCache.ts'
 import { readTaskReview, rememberTaskReview, submittedTask, taskBroadcast } from '../src/utils/taskDelivery.ts'
@@ -100,12 +100,15 @@ test('a lost SDK4 signing response retains the original payment review after res
   } finally { if (original) Object.defineProperty(globalThis, 'window', original); else Reflect.deleteProperty(globalThis, 'window') }
 })
 
-test('HTTP and embedded SDK decisions survive the real transports with no re-dispatch', async () => {
+test('HTTP and embedded SDK errors are only hints, including when the bridge strips a transaction ID', async () => {
   const original = Object.getOwnPropertyDescriptor(globalThis, 'window')
   try {
+    const txid = 'ab'.repeat(32)
     for (const [expected, http, embedded] of [
       ['denied', { code: 'ERR_PERMISSION_DENIED', message: 'Denied' }, { code: 1, permissionDenied: true }],
       ['funds', { code: 7, isError: true, totalSatoshisNeeded: 5, moreSatoshisNeeded: 4 }, { code: 7 }],
+      ['denied', { code: 'ERR_PERMISSION_DENIED', message: 'Denied', txid }, { code: 1, permissionDenied: true, txid }],
+      ['funds', { code: 7, isError: true, totalSatoshisNeeded: 5, moreSatoshisNeeded: 4, txid }, { code: 7, txid }],
       [null, { message: 'Insufficient funds' }, { code: 1, walletInterrupted: true }]
     ] as const) {
       let attempts = 0
@@ -113,12 +116,19 @@ test('HTTP and embedded SDK decisions survive the real transports with no re-dis
         attempts++
         return Response.json(http, { status: 400 })
       }))
-      const CWI = { createAction: async () => { attempts++; throw Object.assign(new Error('Wallet error'), embedded) } }
+      // The injected bridge exposes only these three fields on rejected calls.
+      const CWI = { createAction: async () => {
+        attempts++
+        const { code, permissionDenied, walletInterrupted } = embedded as Record<string, unknown>
+        throw Object.assign(new Error('Wallet error'), { code },
+          permissionDenied && { permissionDenied }, walletInterrupted && { walletInterrupted })
+      } }
       Object.defineProperty(globalThis, 'window', { configurable: true, value: { CWI } })
       for (const client of [desktop, new WalletClient('window.CWI')]) {
         await assert.rejects(client.createAction({ description: 'Save a task' }), error => {
-          assert.equal(taskRequestRefusal(error, 'review'), expected)
-          assert.equal(taskRequestRefusal(error, 'signing'), null)
+          assert.ok(error instanceof Error)
+          assert.equal('txid' in error, false)
+          assert.equal(taskReviewHint(error), expected)
           return true
         })
       }
@@ -138,4 +148,24 @@ test('a desktop pre-login 503 remains an unavailable read, never an empty list o
   }))
   await assert.rejects(desktop.listOutputs({ basket: 'todo tokens' }), error => taskReadIssue(error) === 'unavailable')
   assert.deepEqual(calls, ['/listOutputs'])
+})
+
+test('desktop binary transport retains typed shortages but strips a plain permission code to unknown', async () => {
+  for (const [rejection, expected] of [
+    [new WERR_INSUFFICIENT_FUNDS(7, 2), 'funds'],
+    [Object.assign(new WERR_INSUFFICIENT_FUNDS(7, 2), { txid: 'ab'.repeat(32) }), 'funds'],
+    [Object.assign(new Error('Permission denied.'), { code: 'ERR_PERMISSION_DENIED' }), null],
+    [new Error('Connection lost'), null]
+  ] as const) {
+    let attempts = 0
+    const processor = new WalletWireProcessor({
+      createAction: async () => { attempts++; throw rejection }
+    } as unknown as WalletInterface)
+    const wallet = new WalletClient(new WalletWireTransceiver(processor), 'todo.example')
+    await assert.rejects(wallet.createAction({ description: 'Save a task' }), error => {
+      assert.equal(taskReviewHint(error), expected)
+      return true
+    })
+    assert.equal(attempts, 1)
+  }
 })

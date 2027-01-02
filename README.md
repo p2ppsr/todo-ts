@@ -74,10 +74,13 @@ ToDo does not sell wallet funding or add a developer fee. A low balance
 leaves the task open so the user can add funds in their own wallet and
 choose when to try again. Wallet fees can still apply.
 
-An explicit denial or insufficient funds before signing leaves the request
-editable. An interruption, mixed result or lost signing response keeps the
-activity check in place across a restart. Checking the task list is read-only.
-There is no automatic second attempt.
+If task preparation stops before submission, the user can edit the draft.
+After submission, an error or lost response keeps an activity check in place
+across a restart. Even a decline or low-balance code can lose payment details
+in transit. The check is read-only and there is no automatic second attempt.
+Stop waiting closes the prompt without claiming to cancel a wallet operation.
+Only a successful receipt, a confirmed abort before signing, or the user's
+review of their wallet and task list clears the pending step.
 
 `npm test` in `frontend` includes complete task encryption, PushDrop locking,
 full transaction evidence, JSON cold-cache recovery, task read/decryption and
