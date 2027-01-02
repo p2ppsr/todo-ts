@@ -21,15 +21,13 @@ import CheckBoxOutlineBlankIcon from '@mui/icons-material/CheckBoxOutlineBlank'
 import GitHubIcon from '@mui/icons-material/GitHub'
 import { PushDrop, Utils, Transaction, LockingScript, type WalletOutput, WalletProtocol } from '@bsv/sdk'
 import { type Task } from './types/types'
-import { getSafeErrorMessage } from './utils/errorMessage'
-import { readTaskReview, rememberTaskReview, submittedTask, taskBroadcast, type TaskReview } from './utils/taskDelivery'
+import { readTaskReview, rememberTaskReview, startTaskAttempt, submittedTask, taskBroadcast, type TaskReview } from './utils/taskDelivery'
 import { taskWalletLabels } from './utils/taskWalletLabels'
 import { parseTaskCache, serializeTaskCache, type TaskCache } from './utils/taskCache'
 import { readTaskBasketTransactions } from './utils/taskBasket'
-import { connectTodoWallet, readRestoringWallet, readTaskRows, taskReadIssue, taskRequestDeclined } from './utils/walletConnection'
+import { connectTodoWallet, readRestoringWallet, readTaskRows, taskReadIssue, taskReviewHint } from './utils/walletConnection'
 // This stylesheet also uses this for theming.
 import './App.scss'
-import BabbageGo from '@babbage/go'
 
 // This is the namespace address for the ToDo protocol
 const TODO_PROTO_ADDR = '1ToDoDtKreEzbHYKFjmoBuduFmSXXUGZG'
@@ -119,29 +117,27 @@ const GitHubIconStyle = styled(IconButton)({
   color: '#ffffff'
 })
 
-const { wallet, embedded } = connectTodoWallet(window)
-const walletClient = new BabbageGo(wallet, {
-  showModal: !embedded,
-  hangOnWalletErrors: false,
-  readOnlyFallbacks: !embedded,
-  advanced: {
-    supportMetanetDevelopers: false
-  },
-  funding: {
-    title: 'Wallet funds needed',
-    introText: 'Add funds to your wallet to finish this action, or cancel.',
-    buySatsText: 'Add funds',
-    source: 'satoshiShopClient'
-  }
+const TaskDialog = styled(Dialog)({
+  '& .MuiDialog-paper': { margin: 16, maxHeight: 'calc(100% - 32px)', overflowWrap: 'anywhere' },
+  '& .MuiDialogActions-root': { flexWrap: 'wrap', gap: 8, padding: 16 },
+  '& .MuiButton-root': { minHeight: 44, margin: 0, wordBreak: 'normal', overflowWrap: 'normal' },
+  '& .MuiDialogContent-root [role="status"]': { padding: 12, backgroundColor: 'rgba(0,0,0,.22)', borderRadius: 4, outlineOffset: 3 },
+  '& summary': { minHeight: 44, paddingTop: 10, cursor: 'pointer' }
 })
+
+const { wallet: walletClient, embedded } = connectTodoWallet(window)
 
 const App: React.FC = () => {
   // These are some state variables that control the app's interface.
   const [unconfirmed, setUnconfirmed] = useState<TaskReview | null>(readTaskReview)
   const [checkedTasks, setCheckedTasks] = useState(false)
-  const reviewing = useRef(false)
+  const reviewing = useRef<ReturnType<typeof startTaskAttempt> | null>(null)
+  const dispatched = useRef<TaskReview | null>(null)
   const reading = useRef(false)
-  const [declined, setDeclined] = useState<'save' | 'completion' | null>(null)
+  const [hint, setHint] = useState<ReturnType<typeof taskReviewHint>>(null)
+  const [notice, setNotice] = useState('')
+  const feedback = useRef<HTMLParagraphElement>(null)
+  const waitingStatus = useRef<HTMLParagraphElement>(null)
   const [createOpen, setCreateOpen] = useState<boolean>(false)
   const taskDraft = useRef('')
   const taskInput = useRef<HTMLTextAreaElement>(null)
@@ -159,6 +155,17 @@ const App: React.FC = () => {
   const [completeIsP0, setCompleteIsP0] = useState<boolean>(false)
   const [tasksLoadAttempted, setTasksLoadAttempted] = useState<boolean>(false)
   const [p0BypassInitialLoad] = useState<boolean>(shouldBypassInitialTaskLoad)
+
+  useEffect(() => {
+    if (createLoading || completeLoading) waitingStatus.current?.focus()
+  }, [createLoading, completeLoading])
+
+  useEffect(() => {
+    if (notice && feedback.current) {
+      feedback.current.focus({ preventScroll: true })
+      feedback.current.scrollIntoView({ block: 'center' })
+    }
+  }, [notice])
 
   useEffect(() => {
     let lastHandledSearch = ''
@@ -244,10 +251,35 @@ const App: React.FC = () => {
     setP0CompleteTask(null)
   }, [p0CompleteTask, tasks, tasksLoading, tasksLoadAttempted, unconfirmed])
 
+  const stopWaiting = () => {
+    reviewing.current?.stop()
+    reviewing.current = null
+    setCreateLoading(false)
+    setCompleteLoading(false)
+    const pending = dispatched.current ?? readTaskReview()
+    dispatched.current = null
+    if (pending) {
+      setCreateOpen(false)
+      setCompleteOpen(false)
+      setUnconfirmed(pending)
+    } else {
+      setNotice('Task not saved. No payment was made.')
+    }
+  }
+
+  const waiting = <>
+    <Typography role='status' align='center' tabIndex={-1} ref={waitingStatus}>Waiting for your wallet…</Typography>
+    <LoadingBar aria-label="Waiting for your wallet" />
+    <DialogActions><Button onClick={stopWaiting}>Stop waiting</Button></DialogActions>
+  </>
+
   // Recheck at submission in case another tab started a wallet request.
   const beginTaskReview = (kind: TaskReview): boolean => {
     const pending = readTaskReview()
-    if (pending === null && rememberTaskReview(kind)) return true
+    if (pending === null && rememberTaskReview(kind)) {
+      dispatched.current = kind
+      return true
+    }
     setCreateLoading(false)
     if (pending !== null) {
       setCreateOpen(false)
@@ -267,12 +299,12 @@ const App: React.FC = () => {
   const handleCreateSubmit = async (e: FormEvent<HTMLFormElement>): Promise<void> => {
     e.preventDefault() // Stop the HTML form from reloading the page.
     if (createLoading || unconfirmed !== null || reviewing.current || reading.current) return
-    let phase: 'draft' | 'review' | 'returned' = 'draft'
-    setDeclined(null)
+    const attempt = startTaskAttempt()
+    setNotice('')
     try {
       const createTask = taskInput.current?.value ?? taskDraft.current
       if (createTask.trim() === '') {
-        toast.error('Enter a task to complete!')
+        toast.error('Enter a task to complete.')
         return
       }
       if (!Number.isSafeInteger(createAmount) || createAmount < 1) {
@@ -281,14 +313,14 @@ const App: React.FC = () => {
       }
 
       // Now, we start a loading bar before the encryption and heavy lifting.
-      reviewing.current = true
+      reviewing.current = attempt
       setCreateLoading(true)
 
       // We can take the user's input from the text field (their new task), and
       // encrypt it with a key that only they have. When we put the encrypted
       // value into a ToDo Bitcoin token, only the same user can get it back
       // later on, after creation.
-      const encryptedTask = (await walletClient.encrypt({
+      const encryptedTask = (await attempt.waitFor(() => walletClient.encrypt({
         // The plaintext for encryption is what the user put into the text field.
         // encrypt() expects an array of numbers. The BSV provides toArray(), a utility function that creates a number array from a string.
         plaintext: Utils.toArray(createTask, 'utf8'),
@@ -301,14 +333,14 @@ const App: React.FC = () => {
         // We'll need to use the exact same protocolID and keyID later,
         // when we want to decrypt the ToDo list items.Otherwise, the
         // decryption would fail.
-      })).ciphertext
+      }))).ciphertext
 
       // Here's the part where we create the new Bitcoin token.
       // This uses a class called PushDrop, which lets you attach data
       // payloads to Bitcoin token outputs.Then, you can redeem / unlock the
       // tokens later.
       const pushdrop = new PushDrop(walletClient)
-      const bitcoinOutputScript = await pushdrop.lock(
+      const bitcoinOutputScript = await attempt.waitFor(() => pushdrop.lock(
         [ // The "fields" are the data payload to attach to the token.
           Utils.toArray(TODO_PROTO_ADDR, 'utf8'),
           encryptedTask // TODO task (encrypted)
@@ -318,7 +350,7 @@ const App: React.FC = () => {
         PROTOCOL_ID,
         KEY_ID,
         'self'
-      )
+      ))
 
       // Now that we have the output script for our ToDo Bitcoin token, we can
       // add it to a Bitcoin transaction (a.k.a. "Action"), and register the
@@ -326,8 +358,7 @@ const App: React.FC = () => {
       // that a user does, and all Actions take the form of Bitcoin
       // transactions.
       if (!beginTaskReview('save')) return
-      phase = 'review'
-      const newToDoToken = await walletClient.createAction({
+      const newToDoToken = await attempt.waitFor(() => walletClient.createAction({
         // This Bitcoin transaction ("Action" with a capital A) has one output,
         // because it has led to the creation of a new Bitcoin token. The token
         // that gets created represents our new ToDo list item.
@@ -352,9 +383,8 @@ const App: React.FC = () => {
         // Describe the Actions that your app facilitates, in the present
         // tense, for the user's future reference.
         description: taskWalletLabels.save.action
-      })
+      }))
 
-      phase = 'returned'
       const savedId = submittedTask(newToDoToken)
       if (!savedId) {
         setCreateOpen(false)
@@ -391,18 +421,20 @@ const App: React.FC = () => {
       setCreateIsP0(false)
       setCreateOpen(false)
     } catch (e) {
-      if (taskRequestDeclined(e, phase)) {
-        rememberTaskReview(null)
-        setDeclined('save')
-      } else if (phase !== 'draft') {
+      if (attempt.stopped) return
+      if (dispatched.current) {
         setCreateOpen(false)
+        setHint(taskReviewHint(e))
         setUnconfirmed('save')
       } else {
-        toast.error(getSafeErrorMessage(e, 'Could not prepare the task.'))
+        setNotice('Task not saved. No payment was made.')
       }
       setCreateLoading(false)
     } finally {
-      reviewing.current = false
+      if (reviewing.current === attempt) {
+        dispatched.current = null
+        reviewing.current = null
+      }
     }
   }
 
@@ -410,11 +442,12 @@ const App: React.FC = () => {
   const handleCompleteSubmit = async (e: FormEvent<HTMLFormElement>): Promise<void> => {
     e.preventDefault()
     if (completeLoading || unconfirmed !== null || reviewing.current || reading.current) return
+    const attempt = startTaskAttempt()
     let reference: string | undefined
     let signingRequested = false
     try {
-      setDeclined(null)
-      reviewing.current = true
+      setNotice('')
+      reviewing.current = attempt
       setCompleteLoading(true)
 
       if (selectedTask === null) {
@@ -423,7 +456,7 @@ const App: React.FC = () => {
       const completionWasRequestedByP0 = completeIsP0
 
       if (!beginTaskReview('completion')) return
-      const { signableTransaction } = await walletClient.createAction({
+      const { signableTransaction } = await attempt.waitFor(() => walletClient.createAction({
         description: taskWalletLabels.complete.action,
         // These are inputs, which unlock Bitcoin tokens.
         // The input comes from the previous ToDo token, which we're now
@@ -441,7 +474,7 @@ const App: React.FC = () => {
           ...taskBroadcast,
           randomizeOutputs: false
         }
-      })
+      }))
 
       if (signableTransaction === undefined) {
         throw new Error('Failed to create signable transaction')
@@ -470,20 +503,20 @@ const App: React.FC = () => {
       )
 
       // Get the unlocking script using the PushDrop unlocker
-      const unlockingScript = await unlocker.sign(partialTx, 0)
+      const unlockingScript = await attempt.waitFor(() => unlocker.sign(partialTx, 0))
 
       // Now, we're going to use the unlocking puzzle that PushDrop has prepared
       // for us, so that the user can get their Bitcoins back.
       signingRequested = true
-      const completion = await walletClient.signAction({
-        reference,
+      const completion = await attempt.waitFor(() => walletClient.signAction({
+        reference: signableTransaction.reference,
         options: { ...taskBroadcast },
         spends: {
           0: {
             unlockingScript: unlockingScript.toHex()
           }
         }
-      })
+      }))
       if (!submittedTask(completion)) {
         setCompleteOpen(false)
         setUnconfirmed('completion')
@@ -514,33 +547,33 @@ const App: React.FC = () => {
       setSelectedTask(null)
       setCompleteIsP0(false)
     } catch (e) {
-      if (reference !== undefined && !signingRequested) {
-        try {
-          const result = await walletClient.abortAction({ reference })
-          if (!result.aborted) throw new Error('Unable to confirm cancellation')
-          rememberTaskReview(null)
-        } catch (cleanupError) {
-          console.error('Task completion could not be cancelled:', cleanupError)
-          setCompleteOpen(false)
-          setUnconfirmed('completion')
-          return
-        }
-      }
-      if (taskRequestDeclined(e, signingRequested ? 'signing' : 'review')) {
-        rememberTaskReview(null)
-        setDeclined('completion')
+      if (attempt.stopped) return
+      if (!dispatched.current) {
+        setNotice('Task still open. No payment was made.')
         return
       }
-      if (signingRequested || reference === undefined) {
-        setCompleteOpen(false)
-        setUnconfirmed('completion')
-      } else {
-        toast.error(getSafeErrorMessage(e, 'Could not complete the task.'))
+      if (reference !== undefined && !signingRequested) {
+        const original = reference
+        try {
+          const result = await attempt.waitFor(() => walletClient.abortAction({ reference: original }))
+          if (result.aborted) {
+            rememberTaskReview(null)
+            setNotice('Task still open. No payment was made.')
+            return
+          }
+        } catch {
+          if (attempt.stopped) return
+        }
       }
-      console.error(e)
+      setCompleteOpen(false)
+      setHint(!signingRequested && reference === undefined ? taskReviewHint(e) : null)
+      setUnconfirmed('completion')
     } finally {
-      reviewing.current = false
-      setCompleteLoading(false)
+      if (reviewing.current === attempt) {
+        dispatched.current = null
+        reviewing.current = null
+        setCompleteLoading(false)
+      }
     }
   }
 
@@ -550,7 +583,8 @@ const App: React.FC = () => {
   }
 
   const closeCreateModal = (): void => {
-    setDeclined(null)
+    if (reviewing.current) stopWaiting()
+    setNotice('')
     setCreateIsP0(false)
     setCreateOpen(false)
   }
@@ -573,7 +607,7 @@ const App: React.FC = () => {
       // completed.
       // This screen requires an actual wallet read. An offline placeholder
       // cannot establish that the wallet has no tasks.
-      const tasksFromBasket = await readRestoringWallet(() => wallet.listOutputs({
+      const tasksFromBasket = await readRestoringWallet(() => walletClient.listOutputs({
         // The name of the basket where the tokens are kept
         basket: 'todo tokens',
         // Also get the transaction data needed if we complete (spend) the ToDo token
@@ -612,7 +646,7 @@ const App: React.FC = () => {
         const decodedTask = PushDrop.decode(lockingScript)
         const encryptedTask = decodedTask.fields[1]
         const decryptedTaskNumArray =
-          await readRestoringWallet(() => wallet.decrypt({
+          await readRestoringWallet(() => walletClient.decrypt({
             ciphertext: encryptedTask,
             protocolID: PROTOCOL_ID,
             keyID: KEY_ID
@@ -666,7 +700,8 @@ const App: React.FC = () => {
   }
 
   const closeCompleteModal = (): void => {
-    setDeclined(null)
+    if (reviewing.current) stopWaiting()
+    setNotice('')
     setCompleteIsP0(false)
     setCompleteOpen(false)
   }
@@ -684,15 +719,22 @@ const App: React.FC = () => {
         </Toolbar>
       </AppBar>
       {unconfirmed !== null && (
-        <Alert severity="warning">
-          {unconfirmed === 'save' ? 'Save not confirmed.' : 'Completion not confirmed.'} Your wallet may still have funds on hold. Check activity before trying again.
+        <Alert severity="warning" sx={{ '& .MuiButton-root': { minHeight: 44 } }}>
+          {unconfirmed === 'save' ? 'Save not confirmed. ' : 'Completion not confirmed. '}
+          {hint === 'funds' && 'Your wallet reported low funds. '}
+          {hint === 'denied' && 'Your wallet reported a declined request. '}
+          Check your wallet activity and task list before trying again.
+          {hint === 'funds' && ' If needed, add funds in your wallet.'}
           <div>
             <Button color="inherit" disabled={tasksLoading} onClick={() => { void loadTasks(true) }}>Check tasks</Button>
             {checkedTasks && (
               <Button color="inherit" onClick={() => {
                 rememberTaskReview(null)
-                taskDraft.current = ''
-                setCreateAmount(DEFAULT_CREATE_AMOUNT)
+                if (unconfirmed !== 'save' || tasks.some(task => task.task === taskDraft.current)) {
+                  taskDraft.current = ''
+                  setCreateAmount(DEFAULT_CREATE_AMOUNT)
+                }
+                setHint(null)
                 setSelectedTask(null)
                 setP0CompleteTask(null)
                 setCheckedTasks(false)
@@ -720,8 +762,8 @@ const App: React.FC = () => {
             {tasksLoadIssue !== null && (
               <Alert
                 severity={tasksLoadIssue === 'unavailable' ? 'error' : 'info'}
-                sx={tasksLoadIssue === 'signed-out' ? { '& .MuiAlert-message': { minWidth: 0 }, flexWrap: 'wrap', '& .MuiAlert-action': { marginLeft: 0, paddingTop: 1 } } : undefined}
-                action={<Button color='inherit' sx={tasksLoadIssue === 'signed-out' ? { minHeight: 44 } : undefined} onClick={() => { void loadTasks() }}>
+                sx={{ '& .MuiAlert-message': { minWidth: 0 }, flexWrap: 'wrap', '& .MuiAlert-action': { marginLeft: 0, paddingTop: 1 } }}
+                action={<Button color='inherit' sx={{ minHeight: 44 }} onClick={() => { void loadTasks() }}>
                   {tasksLoadIssue === 'access-denied' ? 'Ask again' : tasksLoadIssue === 'interrupted' || tasksLoadIssue === 'signed-out' ? 'Load tasks' : 'Retry'}
                 </Button>}
               >
@@ -735,7 +777,7 @@ const App: React.FC = () => {
                       ? 'Your wallet is still opening. Try again in a moment.'
                       : tasksLoadIssue === 'interrupted'
                         ? 'Your task list didn’t finish loading.'
-                        : 'Could not load your tasks. Open your wallet, check that ToDo is enabled, then try again.'}
+                        : 'Could not load your tasks. Open your wallet and sign in if needed. Check that ToDo is enabled, then choose Retry.'}
               </Alert>
             )}
             {unreadable > 0 && (
@@ -752,7 +794,7 @@ const App: React.FC = () => {
                     <Typography variant='h4'>No ToDo Items</Typography>
                   </Grid>
                   <Grid item justifyContent="center" alignItems="center" sx={{ paddingTop: '2.5em', marginBottom: '1em' }}>
-                    <Button variant='contained' startIcon={<AddIcon />} onClick={openCreateModal}>
+                    <Button sx={{ minHeight: 44 }} variant='contained' startIcon={<AddIcon />} onClick={openCreateModal}>
                       Add task
                     </Button>
                   </Grid>
@@ -767,7 +809,7 @@ const App: React.FC = () => {
                   aria-label={`Complete ${task.task}`}
                 >
                   <ListItemIcon><CheckBoxOutlineBlankIcon aria-hidden /></ListItemIcon>
-                  <ListItemText primary={task.task} />
+                  <ListItemText primary={task.task} sx={{ overflowWrap: 'anywhere' }} />
                 </ListItem>
               ))}
             </List>
@@ -775,40 +817,45 @@ const App: React.FC = () => {
         )
       }
 
-      <Dialog open={createOpen} onClose={closeCreateModal}>
+      <TaskDialog open={createOpen} onClose={closeCreateModal}>
         <form onSubmit={handleCreateSubmit}>
           <DialogTitle>Create a Task</DialogTitle>
           <DialogContent>
             <DialogContentText paragraph>
-              Save a private task in your wallet. Your wallet may charge a small fee.
+              Your wallet sets aside {createAmount.toLocaleString()} {createAmount === 1 ? 'sat' : 'sats'} for this private task. Fees may apply.
             </DialogContentText>
-            <TextField
+            <Typography component='label' htmlFor='task-description'>Task to complete</Typography>
+            <TextField sx={{ mt: 1 }}
               multiline rows={3} fullWidth autoFocus
-              label='Task to complete'
-              inputProps={{ 'data-testid': 'p0-todo-task-input' }}
+              id='task-description'
+              inputProps={{ 'data-testid': 'p0-todo-task-input', readOnly: createLoading }}
               inputRef={taskInput}
               onChange={(event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
                 taskDraft.current = event.target.value
-                setDeclined(null)
+                setNotice('')
               }}
               defaultValue={taskDraft.current}
             />
-            {declined === 'save' && <Typography role='status' sx={{ mt: 1 }}>Task not saved. No payment was made.</Typography>}
-            <br /><br />
             <details open={createIsP0 ? true : undefined}>
               <summary>Wallet details</summary>
+              <Typography component='label' htmlFor='task-amount'>Amount to set aside (sats)</Typography>
               <TextField
                 fullWidth
+                sx={{ mt: 1 }}
                 type='number'
-                inputProps={{ min: 1, 'data-testid': 'p0-todo-amount-input' }}
-                label='Amount to set aside (sats)'
-                onChange={(event: ChangeEvent<HTMLInputElement>) => { setCreateAmount(Number(event.target.value)) }}
+                id='task-amount'
+                inputProps={{ min: 1, 'data-testid': 'p0-todo-amount-input', readOnly: createLoading }}
+                onChange={(event: ChangeEvent<HTMLInputElement>) => {
+                  setCreateAmount(Number(event.target.value))
+                  setNotice('')
+                }}
                 value={createAmount}
               />
             </details>
+            {notice && <Typography role='status' tabIndex={-1} ref={feedback} sx={{ mt: 1 }}>{notice}</Typography>}
           </DialogContent>
           {createLoading
-            ? (<LoadingBar />)
+            ? waiting
             : (
               <DialogActions>
                 <Button data-testid='p0-todo-create-cancel' onClick={closeCreateModal}>Cancel</Button>
@@ -817,19 +864,19 @@ const App: React.FC = () => {
             )
           }
         </form>
-      </Dialog>
+      </TaskDialog>
 
-      <Dialog open={completeOpen} onClose={closeCompleteModal}>
+      <TaskDialog open={completeOpen} onClose={closeCompleteModal}>
         <form onSubmit={handleCompleteSubmit}>
           <DialogTitle data-testid='p0-todo-complete-title'>Complete &quot;{selectedTask?.task}&quot;?</DialogTitle>
           <DialogContent>
             <DialogContentText>
-              The deposit goes toward fees. Any amount left goes back to your wallet. Review any extra cost before you approve.
+              Your deposit covers the fee first. Your wallet returns any remainder. Check any extra cost before you approve.
             </DialogContentText>
-            {declined === 'completion' && <Typography role='status' sx={{ mt: 1 }}>Task still open. No payment was made.</Typography>}
+            {notice && <Typography role='status' tabIndex={-1} ref={feedback} sx={{ mt: 1 }}>{notice}</Typography>}
           </DialogContent>
           {completeLoading
-            ? (<LoadingBar />)
+            ? waiting
             : (
               <DialogActions>
                 <Button onClick={closeCompleteModal}>Cancel</Button>
@@ -838,7 +885,7 @@ const App: React.FC = () => {
             )
           }
         </form>
-      </Dialog>
+      </TaskDialog>
     </>
   )
 }

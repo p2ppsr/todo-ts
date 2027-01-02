@@ -44,3 +44,19 @@ export function rememberTaskReview (value: TaskReview | null): boolean {
   }
   return recorded
 }
+
+// Leaving a prompt stops this page from taking the next step. It cannot
+// cancel a payment already handed to the wallet or erase its review.
+export function startTaskAttempt () {
+  let stopped = false
+  return {
+    get stopped () { return stopped },
+    stop () { stopped = true },
+    async waitFor<T> (request: () => Promise<T>): Promise<T> {
+      if (stopped) throw new Error('Stopped waiting for the wallet')
+      const result = await request()
+      if (stopped) throw new Error('Stopped waiting for the wallet')
+      return result
+    }
+  }
+}
