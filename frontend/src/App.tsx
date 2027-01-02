@@ -26,7 +26,7 @@ import { readTaskReview, rememberTaskReview, startTaskAttempt, submittedTask, ta
 import { taskWalletLabels } from './utils/taskWalletLabels'
 import { parseTaskCache, serializeTaskCache, type TaskCache } from './utils/taskCache'
 import { readTaskBasketTransactions } from './utils/taskBasket'
-import { requireTerraWallet } from './utils/terraWallet'
+import { requireTerraWallet, TerraWalletRequired } from './utils/terraWallet'
 import { connectTodoWallet, readRestoringWallet, readTaskRows, taskReadIssue, taskReviewHint } from './utils/walletConnection'
 // This stylesheet also uses this for theming.
 import './App.scss'
@@ -428,6 +428,11 @@ const App: React.FC = () => {
       setCreateOpen(false)
     } catch (e) {
       if (attempt.stopped) return
+      if (TERRA_QA && !dispatched.current && e instanceof TerraWalletRequired) {
+        setNotice(e.message)
+        setCreateLoading(false)
+        return
+      }
       if (dispatched.current) {
         setCreateOpen(false)
         setHint(taskReviewHint(e))
@@ -557,6 +562,11 @@ const App: React.FC = () => {
       setCompleteIsP0(false)
     } catch (e) {
       if (attempt.stopped) return
+      if (TERRA_QA && !dispatched.current && e instanceof TerraWalletRequired) {
+        setNotice(e.message)
+        setCreateLoading(false)
+        return
+      }
       if (!dispatched.current) {
         setNotice('Task still open. No payment was made.')
         return
