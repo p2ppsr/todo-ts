@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createRequire } from 'node:module'
-import { Beef, LockingScript, MerklePath, PrivateKey, ProtoWallet, PushDrop, Spend, Transaction, UnlockingScript, Utils, WalletClient, type CreateActionArgs, type WalletInterface } from '@bsv/sdk'
-import BabbageGo from '@babbage/go'
+import { Beef, HTTPWalletJSON, LockingScript, MerklePath, PrivateKey, ProtoWallet, PushDrop, Spend, Transaction, UnlockingScript, Utils, WalletClient, WalletWireProcessor, WalletWireTransceiver, WERR_INSUFFICIENT_FUNDS, type CreateActionArgs, type WalletInterface } from '@bsv/sdk'
+import { taskReadIssue, taskReviewHint } from '../src/utils/walletConnection.ts'
 import { readTaskBasketTransactions } from '../src/utils/taskBasket.ts'
 import { parseTaskCache, serializeTaskCache } from '../src/utils/taskCache.ts'
 import { readTaskReview, rememberTaskReview, submittedTask, taskBroadcast } from '../src/utils/taskDelivery.ts'
@@ -22,7 +21,7 @@ function storage() {
   return { getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => { map.set(k, v) }, removeItem: (k: string) => { map.delete(k) } }
 }
 
-test('published SDK4 and Go preserve the complete encrypted task through typed BEEF, cold cache and redemption', async () => {
+test('published SDK4 preserves the complete encrypted task through typed BEEF, cold cache and redemption', async () => {
   const cryptoWallet = new ProtoWallet(PrivateKey.fromRandom())
   const funding = source()
   let saved: Transaction | undefined
@@ -60,11 +59,10 @@ test('published SDK4 and Go preserve the complete encrypted task through typed B
     }
   }
   const client = new WalletClient(backend as unknown as WalletInterface)
-  const wrapped = new BabbageGo(client, { showModal: false, hangOnWalletErrors: false, advanced: { supportMetanetDevelopers: false } })
   const text = 'Pick up the book'
-  const { ciphertext } = await wrapped.encrypt({ plaintext: Utils.toArray(text, 'utf8'), protocolID, keyID })
-  const locking = await new PushDrop(wrapped).lock([Utils.toArray(namespace, 'utf8'), ciphertext], protocolID, keyID, 'self')
-  const result = await wrapped.createAction({ description: 'Save a private task', outputs: [{ satoshis: 50, lockingScript: locking.toHex(), basket: 'todo tokens', outputDescription: 'Task deposit' }], options: { randomizeOutputs: false, ...taskBroadcast } })
+  const { ciphertext } = await client.encrypt({ plaintext: Utils.toArray(text, 'utf8'), protocolID, keyID })
+  const locking = await new PushDrop(client).lock([Utils.toArray(namespace, 'utf8'), ciphertext], protocolID, keyID, 'self')
+  const result = await client.createAction({ description: 'Save a private task', outputs: [{ satoshis: 50, lockingScript: locking.toHex(), basket: 'todo tokens', outputDescription: 'Task deposit' }], options: { randomizeOutputs: false, ...taskBroadcast } })
   assert.ok(result.tx instanceof Uint8Array)
   assert.equal(submittedTask(result), saved!.id('hex'))
   const task = { task: text, sats: 50, outpoint: saved!.id('hex') + '.0', lockingScript: locking.toHex(), beef: result.tx, savedAt: 1 }
@@ -77,11 +75,11 @@ test('published SDK4 and Go preserve the complete encrypted task through typed B
   const fields = PushDrop.decode(retrieved.outputs[0].lockingScript).fields
   const { plaintext } = await client.decrypt({ ciphertext: fields[1], protocolID, keyID })
   assert.equal(Utils.toUTF8(plaintext), text)
-  const prepared = await wrapped.createAction({ description: 'Complete a task', inputBEEF: reopened.beef, inputs: [{ outpoint: reopened.outpoint, inputDescription: 'Redeem task deposit', unlockingScriptLength: 73 }], options: { randomizeOutputs: false, ...taskBroadcast } })
+  const prepared = await client.createAction({ description: 'Complete a task', inputBEEF: reopened.beef, inputs: [{ outpoint: reopened.outpoint, inputDescription: 'Redeem task deposit', unlockingScriptLength: 73 }], options: { randomizeOutputs: false, ...taskBroadcast } })
   assert.ok(prepared.signableTransaction)
   const transaction = Transaction.fromBEEF(prepared.signableTransaction.tx)
-  const unlock = await new PushDrop(wrapped).unlock(protocolID, keyID, 'self', 'all', false, reopened.sats, LockingScript.fromHex(reopened.lockingScript)).sign(transaction, 0)
-  const final = await wrapped.signAction({ reference: prepared.signableTransaction.reference, spends: { 0: { unlockingScript: unlock.toHex() } }, options: taskBroadcast })
+  const unlock = await new PushDrop(client).unlock(protocolID, keyID, 'self', 'all', false, reopened.sats, LockingScript.fromHex(reopened.lockingScript)).sign(transaction, 0)
+  const final = await client.signAction({ reference: prepared.signableTransaction.reference, spends: { 0: { unlockingScript: unlock.toHex() } }, options: taskBroadcast })
   assert.equal(submittedTask(final), partial!.id('hex'))
   assert.equal(creates, 2)
   assert.equal(signs, 1)
@@ -93,25 +91,81 @@ test('a lost SDK4 signing response retains the original payment review after res
   Object.defineProperty(globalThis, 'window', { configurable: true, value: { localStorage: store, sessionStorage: store } })
   let signs = 0
   try {
-    const wrapped = new BabbageGo(new WalletClient({ signAction: async () => { signs++; throw new Error('Lost signing reply') } } as unknown as WalletInterface), { showModal: false, hangOnWalletErrors: false, advanced: { supportMetanetDevelopers: false } })
+    const client = new WalletClient({ signAction: async () => { signs++; throw new Error('Lost signing reply') } } as unknown as WalletInterface)
     assert.equal(rememberTaskReview('completion'), true)
-    await assert.rejects(wrapped.signAction({ reference: 'c2F2ZWQ=', spends: { 0: { unlockingScript: '51' } } }), /Lost signing reply/)
+    await assert.rejects(client.signAction({ reference: 'c2F2ZWQ=', spends: { 0: { unlockingScript: '51' } } }), /Lost signing reply/)
     Object.defineProperty(globalThis, 'window', { configurable: true, value: { localStorage: store, sessionStorage: storage() } })
     assert.equal(readTaskReview(), 'completion')
     assert.equal(signs, 1)
   } finally { if (original) Object.defineProperty(globalThis, 'window', original); else Reflect.deleteProperty(globalThis, 'window') }
 })
 
-test('the funding client uses the same SDK4 graph for wallet identity and received BEEF', async () => {
-  const require = createRequire(import.meta.url)
-  const { SatoshiShopClient } = require('satoshi-shop-client')
-  const cryptoWallet = new ProtoWallet(PrivateKey.fromRandom())
-  const funding = source()
-  const tx = new Transaction(1, [{ sourceTransaction: funding, sourceOutputIndex: 0, unlockingScript: UnlockingScript.fromASM('OP_1'), sequence: 0xffffffff }], [{ satoshis: 999, lockingScript: LockingScript.fromASM('OP_TRUE') }], 0)
-  let imports = 0
-  const client = new SatoshiShopClient(new WalletClient({ getPublicKey: cryptoWallet.getPublicKey.bind(cryptoWallet), internalizeAction: async (args: { tx: number[] }) => { imports++; assert.equal(Transaction.fromAtomicBEEF(args.tx).id('hex'), tx.id('hex')); return { accepted: true } } } as unknown as WalletInterface), 'https://funding.example')
-  assert.equal(await client.makeAvailable(), (await cryptoWallet.getPublicKey({ identityKey: true })).publicKey)
-  const result = await client.internalizeBuy({ tx: Utils.toHex(tx.toAtomicBEEF()), derivationPrefix: 'cHJlZml4', derivationSuffix: 'c3VmZml4', senderIdentityKey: (await cryptoWallet.getPublicKey({ identityKey: true })).publicKey })
-  assert.equal(result.accepted, true)
-  assert.equal(imports, 1)
+test('HTTP and embedded SDK errors are only hints, including when the bridge strips a transaction ID', async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  try {
+    const txid = 'ab'.repeat(32)
+    for (const [expected, http, embedded] of [
+      ['denied', { code: 'ERR_PERMISSION_DENIED', message: 'Denied' }, { code: 1, permissionDenied: true }],
+      ['funds', { code: 7, isError: true, totalSatoshisNeeded: 5, moreSatoshisNeeded: 4 }, { code: 7 }],
+      ['denied', { code: 'ERR_PERMISSION_DENIED', message: 'Denied', txid }, { code: 1, permissionDenied: true, txid }],
+      ['funds', { code: 7, isError: true, totalSatoshisNeeded: 5, moreSatoshisNeeded: 4, txid }, { code: 7, txid }],
+      [null, { message: 'Insufficient funds' }, { code: 1, walletInterrupted: true }]
+    ] as const) {
+      let attempts = 0
+      const desktop = new WalletClient(new HTTPWalletJSON('todo.example', undefined, async () => {
+        attempts++
+        return Response.json(http, { status: 400 })
+      }))
+      // The injected bridge exposes only these three fields on rejected calls.
+      const CWI = { createAction: async () => {
+        attempts++
+        const { code, permissionDenied, walletInterrupted } = embedded as Record<string, unknown>
+        throw Object.assign(new Error('Wallet error'), { code },
+          permissionDenied && { permissionDenied }, walletInterrupted && { walletInterrupted })
+      } }
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: { CWI } })
+      for (const client of [desktop, new WalletClient('window.CWI')]) {
+        await assert.rejects(client.createAction({ description: 'Save a task' }), error => {
+          assert.ok(error instanceof Error)
+          assert.equal('txid' in error, false)
+          assert.equal(taskReviewHint(error), expected)
+          return true
+        })
+      }
+      assert.equal(attempts, 2)
+    }
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'window', original)
+    else Reflect.deleteProperty(globalThis, 'window')
+  }
+})
+
+test('a desktop pre-login 503 remains an unavailable read, never an empty list or an automatic retry', async () => {
+  const calls: string[] = []
+  const desktop = new WalletClient(new HTTPWalletJSON('todo.example', undefined, async url => {
+    calls.push(new URL(String(url)).pathname)
+    return Response.json({ code: 'WALLET_NOT_AUTHENTICATED', message: 'Sign in to Metanet.' }, { status: 503 })
+  }))
+  await assert.rejects(desktop.listOutputs({ basket: 'todo tokens' }), error => taskReadIssue(error) === 'unavailable')
+  assert.deepEqual(calls, ['/listOutputs'])
+})
+
+test('desktop binary transport retains typed shortages but strips a plain permission code to unknown', async () => {
+  for (const [rejection, expected] of [
+    [new WERR_INSUFFICIENT_FUNDS(7, 2), 'funds'],
+    [Object.assign(new WERR_INSUFFICIENT_FUNDS(7, 2), { txid: 'ab'.repeat(32) }), 'funds'],
+    [Object.assign(new Error('Permission denied.'), { code: 'ERR_PERMISSION_DENIED' }), null],
+    [new Error('Connection lost'), null]
+  ] as const) {
+    let attempts = 0
+    const processor = new WalletWireProcessor({
+      createAction: async () => { attempts++; throw rejection }
+    } as unknown as WalletInterface)
+    const wallet = new WalletClient(new WalletWireTransceiver(processor), 'todo.example')
+    await assert.rejects(wallet.createAction({ description: 'Save a task' }), error => {
+      assert.equal(taskReviewHint(error), expected)
+      return true
+    })
+    assert.equal(attempts, 1)
+  }
 })
