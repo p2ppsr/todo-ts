@@ -68,12 +68,16 @@ The one constant is `deployment-info.json`.
 
 ## Published wallet packages
 
-The frontend pins SDK 4.6.0, Message Box client 2.11.0 and Authsocket client
-2.1.11, with one SDK instance across Babbage Go and Satoshi Shop. The narrow
-Satoshi Shop override is qualified through its wallet identity and received
-Atomic BEEF path against the actual SDK wallet client. Babbage Go retains
-the app's funding prompts, with platform/developer support outputs disabled
-as before. Unused React prompt and async-effect dependencies are removed.
+The frontend connects directly to the wallet with SDK 4.6.0. The embedded
+browser uses its installed bridge. Other browsers use SDK discovery.
+ToDo does not sell wallet funding or add a developer fee. A low balance
+leaves the task open so the user can add funds in their own wallet and
+choose when to try again. Wallet fees can still apply.
+
+An explicit denial or insufficient funds before signing leaves the request
+editable. An interruption, mixed result or lost signing response keeps the
+activity check in place across a restart. Checking the task list is read-only.
+There is no automatic second attempt.
 
 `npm test` in `frontend` includes complete task encryption, PushDrop locking,
 full transaction evidence, JSON cold-cache recovery, task read/decryption and
